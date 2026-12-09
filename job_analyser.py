@@ -20,6 +20,7 @@ Reports saved to:
   reports/strong_match/   score >= 75%
   reports/possible/       score >= 50%
   reports/no_match/       everything else (avoids re-running LLM on revisit)
+  reports/failed/         no skills parsed after browser retries
 """
 
 import json
@@ -495,9 +496,12 @@ def report_exists(url: str) -> tuple[bool, str | None]:
     return False, None
 
 
-def print_report(result: AnalysisResult, url: str = "") -> tuple[str, str]:
+def print_report(result: AnalysisResult, url: str = "",
+                 folder_override: str | None = None) -> tuple[str, str]:
     """Build, print, save the report. Returns (folder, file_path_str)."""
     report_text, _, folder = build_report(result, url)
+    if folder_override is not None:
+        folder = folder_override
     print(report_text)
     path = save_report(report_text, folder, url)
     print(f"  📄 Saved → reports/{folder}/{path.name}\n")

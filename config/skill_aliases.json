@@ -51,7 +51,8 @@
     "python 3",
     "python3",
     "py",
-    "python scripting"
+    "python scripting",
+    "jython"
   ],
   "javascript": [
     "js",
@@ -59,13 +60,14 @@
     "es2015",
     "javascript/typescript"
   ],
-  "node.js":[
+  "node.js": [
     "vanilla js",
     "node.js",
     "nodejs",
     "node",
     "node-js",
-    "nestjs"
+    "nestjs",
+    "node js"
   ],
   "typescript": [
     "ts",
@@ -92,7 +94,9 @@
     "postgresql",
     "postgres",
     "sqlite",
-    "database queries"
+    "database queries",
+    "tsql",
+    "soql"
   ],
   "rest api": [
     "rest",
@@ -215,7 +219,11 @@
     "lan/wan",
     "ip-based protocols",
     "dns management",
-    "network management knowledge/experience"
+    "network management knowledge/experience",
+    "network",
+    "av networking",
+    "aws networking",
+    "aks networking"
   ],
   "troubleshooting": [
     "technical troubleshooting",
@@ -257,7 +265,9 @@
     "basic network troubleshooting skills",
     "system configuration",
     "technical support experience",
-    "technical support"
+    "technical support",
+    "ip troubleshooting",
+    "av troubleshooting"
   ],
   "java": [
     "java 8",
@@ -371,7 +381,8 @@
     "software development in the medical sector",
     "medical sector software development exposure",
     "medical sector software development experience",
-    "coding standards and software development best practices"
+    "coding standards and software development best practices",
+    "software development life-cycle"
   ],
   "aws": [
     "amazon web services",
@@ -400,7 +411,8 @@
   ],
   "aws ec2": [
     "aws ec2",
-    "ec2"
+    "ec2",
+    "aws ecs"
   ],
   "aws s3": [
     "aws s3",
@@ -465,7 +477,9 @@
     "cursor",
     "copilot",
     "frontier ai coding tools",
-    "ai-assisted development tools (e.g., github copilot)"
+    "ai-assisted development tools (e.g., github copilot)",
+    "ai-assisted development tools",
+    "ai-assisted software development"
   ],
   "scripting": [
     "automation scripting",
@@ -485,7 +499,8 @@
   ],
   "api": [
     "application programming interface",
-    "apis"
+    "apis",
+    "bapi"
   ],
   "c": [
     "c programming",
@@ -519,7 +534,11 @@
     "rmm tools",
     "manageengine",
     "zendesk",
-    "psa tools"
+    "psa tools",
+    "sms platform",
+    "ai platforms",
+    "iot platforms",
+    "dcim platforms"
   ],
   "hardware setup": [
     "hardware configuration",
@@ -558,7 +577,8 @@
   "react": [
     "recoil",
     "jotai",
-    "react(next.js's csr, ssr, isr implementation)"
+    "react(next.js's csr, ssr, isr implementation)",
+    "reactjs"
   ],
   "next.js": [
     "nextjs",
@@ -568,7 +588,9 @@
   ],
   "angular": [
     "angular (v12 or above)",
-    "angular or react"
+    "angular or react",
+    "angularjs",
+    "angular 19"
   ],
   "vue.js": [
     "vue",
@@ -622,7 +644,9 @@
     "react native",
     "swift",
     "kotlin",
-    "mobile or desktop app development"
+    "mobile or desktop app development",
+    "mobile app development",
+    "web & mobile development"
   ],
   "go": [],
   "rust": [],
@@ -642,14 +666,17 @@
   "data engineering": [
     "etl",
     "etl patterns",
-    "nifi"
+    "nifi",
+    "ai engineering"
   ],
   "database management": [
     "data modeling",
     "data modelling",
     "database architecture",
     "database design and architecture",
-    "databases"
+    "databases",
+    "data management",
+    "case management"
   ],
   "tableau": [
     "crystal reports",
@@ -702,7 +729,8 @@
     "cypress",
     "selenium",
     "playwright",
-    "mocha"
+    "mocha",
+    "testng"
   ],
   "powershell": [],
   "oauth2": [
@@ -710,7 +738,8 @@
     "saml 2.0",
     "oidc",
     "jwt",
-    "authentication/authorisation"
+    "authentication/authorisation",
+    "oauth"
   ],
   "vmware": [],
   "observability": [
@@ -718,7 +747,8 @@
     "observability/monitoring",
     "observability/monitoring practices",
     "observability/monitoring tools",
-    "observability and monitoring practices"
+    "observability and monitoring practices",
+    "ai observability"
   ],
   "security": [
     "cloud security",
@@ -732,7 +762,11 @@
     "privacy principles",
     "security principles",
     "web security standards",
-    "acsc essential eight framework"
+    "acsc essential eight framework",
+    "security+",
+    "ai security",
+    "ms security",
+    "it security"
   ],
   "itil": [
     "itil certification (itil foundation/itil service manager)",
@@ -743,7 +777,9 @@
   "macos": [
     "macos os",
     "apple support",
-    "apple school manager"
+    "apple school manager",
+    "mac osx",
+    "macs"
   ],
   "基本情報技術者": [],
   "応用情報技術者": [],

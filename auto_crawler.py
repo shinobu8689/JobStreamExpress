@@ -210,7 +210,7 @@ async def pipeline_worker() -> None:
             print(f"[cleaner] {clean.summary()}")
 
             if not clean.passed:
-                print("[worker] Discarded — avoid keyword hit.\n")
+                print("[worker] Discarded by cleaner filter.\n")
                 continue
 
             result = analyse_job(clean.cleaned_text)

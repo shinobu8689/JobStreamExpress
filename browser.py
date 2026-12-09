@@ -17,7 +17,7 @@ from playwright.async_api import async_playwright, Page, Frame
 
 from job_detector import is_job_page, extract_job_content, detect_page_language
 from job_cleaner import clean_job
-from job_analyser import analyse_job, print_report, report_exists
+from job_analyser import AnalysisResult, analyse_job, print_report, report_exists
 from skill_registry import startup_update
 
 
@@ -118,17 +118,20 @@ async def pipeline_worker() -> None:
             print(f"[cleaner] {clean.summary()}")
 
             if not clean.passed:
-                print(f"[worker] Discarded — avoid keyword hit.\n")
+                print(f"[worker] Discarded by cleaner filter.\n")
                 continue
 
             if lang == "ja" and DEBUG_JA:
                 _save_debug("cleaned", clean.cleaned_text, url)
 
             # ── Step 3: LLM analysis + report ─────────────────────────────────
-            result = analyse_job(clean.cleaned_text, lang=lang, url=url,
-                                 debug=lang == "ja" and DEBUG_JA)
+            result, failed = _analyse_with_fallback(
+                job_text, clean.cleaned_text, lang=lang, url=url,
+                debug=lang == "ja" and DEBUG_JA,
+            )
             if result is not None:
-                print_report(result, url=url)
+                print_report(result, url=url,
+                             folder_override="failed" if failed else None)
 
             # Pause so you can read the report before the next job clears the screen
             remaining = _job_queue.qsize()
@@ -149,6 +152,35 @@ async def pipeline_worker() -> None:
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 _TEMP_DIR = Path(__file__).parent / "temp"
+
+
+def _has_parsed_skills(result: AnalysisResult | None) -> bool:
+    if result is None:
+        return False
+    return bool(result.raw.get("skills") or result.raw.get("optional_skills"))
+
+
+def _analyse_with_fallback(
+    original_text: str,
+    cleaned_text: str,
+    lang: str,
+    url: str,
+    debug: bool = False,
+) -> tuple[AnalysisResult | None, bool]:
+    result = analyse_job(cleaned_text, lang=lang, url=url, debug=debug)
+    if result is None or _has_parsed_skills(result):
+        return result, False
+
+    print("[worker] No skills parsed; retrying with a less restrictive clean.")
+    loose = clean_job(original_text, loose=True)
+    result = analyse_job(loose.cleaned_text, lang=lang, url=url, debug=debug)
+    if _has_parsed_skills(result):
+        return result, False
+
+    print("[worker] Still no skills parsed; retrying with the original description.")
+    result = analyse_job(original_text, lang=lang, url=url, debug=debug)
+    return result, result is not None and not _has_parsed_skills(result)
+
 
 def _save_debug(label: str, text: str, url: str) -> None:
     """Save raw or cleaned job text to temp/ for inspection."""

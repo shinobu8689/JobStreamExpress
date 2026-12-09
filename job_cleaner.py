@@ -6,10 +6,11 @@ Pipeline:
   2. Strip fluff lines (generic corporate filler)
   3. Scan for avoid-keywords from user config — bail early if found
   4. Extract years-of-experience requirements (regex, fast pre-LLM filter)
-  5. Return a CleanResult with the purified text and scan findings
+  5. Skip jobs requiring 5+ years of experience
+  6. Return a CleanResult with the purified text and scan findings
 
 Public API:
-  clean_job(text: str) -> CleanResult
+  clean_job(text: str, loose: bool = False) -> CleanResult
 """
 
 import re
@@ -169,6 +170,8 @@ _WORD_TO_NUM = {
     "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
 }
 
+MIN_EXPERIENCE_FILTER_YEARS = 5
+
 
 def _to_num(val: str | None) -> int | None:
     if not val:
@@ -225,7 +228,7 @@ class CleanResult:
     def summary(self) -> str:
         """One-line status string for terminal output."""
         if not self.passed:
-            return f"⚠  AVOID keyword hit: {self.avoid_hits}"
+            return f"⚠  Filter hit: {self.avoid_hits}"
         exp_str = ""
         if self.experience:
             ranges = []
@@ -242,7 +245,8 @@ class CleanResult:
 
 def clean_job(text: str,
               avoid_keywords: list[str] | None = None,
-              fluff_keywords: list[str] | None = None) -> CleanResult:
+              fluff_keywords: list[str] | None = None,
+              loose: bool = False) -> CleanResult:
     """
     Full cleaning pipeline for a raw job string.
 
@@ -250,6 +254,7 @@ def clean_job(text: str,
         text:             Raw job text from on_frame_navigated() or extract_job_content()
         avoid_keywords:   Override the config-file list for this call
         fluff_keywords:   Override the config-file list for this call
+        loose:            Skip content filters while keeping basic cleanup
 
     Returns:
         CleanResult — check .passed before proceeding to LLM
@@ -278,7 +283,7 @@ def clean_job(text: str,
     ja_keep: list[str] = []
     ja_out:  list[str] = []
 
-    for _ln in text.splitlines():
+    for _ln in text.splitlines() if not loose else []:
         _s = _ln.strip()
 
         if _s in JA_SKIP_SECTIONS:
@@ -304,7 +309,8 @@ def clean_job(text: str,
         else:
             ja_out.append(_ln)
 
-    text = "\n".join(ja_out)
+    if not loose:
+        text = "\n".join(ja_out)
 
     # ── 1. Avoid-keyword scan ─────────────────────────────────────────────────
     #
@@ -337,7 +343,7 @@ def clean_job(text: str,
 
     hits: list[str] = []
 
-    for kw in avoid_kw:
+    for kw in avoid_kw if not loose else []:
         kw_lower = kw.lower()
         # Experience thresholds contain digits — scan full text, word-boundary aware
         if re.search(r"\d", kw_lower):
@@ -366,7 +372,7 @@ def clean_job(text: str,
     cutoff_idx = len(lines)
     removed_sections: list[str] = []
 
-    for i, line in enumerate(lines):
+    for i, line in enumerate(lines if not loose else []):
         stripped = line.strip().lower().rstrip(":").rstrip()
         if any(hdr in stripped for hdr in SECTION_CUTOFF_HEADERS):
             # Make sure it looks like a heading (short, not mid-sentence)
@@ -383,7 +389,7 @@ def clean_job(text: str,
     removed_count = 0
     for line in lines:
         lower = line.lower()
-        if any(kw in lower for kw in fluff_kw):
+        if not loose and any(kw in lower for kw in fluff_kw):
             removed_count += 1
         else:
             clean_lines.append(line)
@@ -413,8 +419,22 @@ def clean_job(text: str,
 
     cleaned = "\n".join(deduped).strip()
 
-    # ── 5. Experience extraction (on cleaned text) ────────────────────────────
+    # ── 5. Experience extraction and threshold filter ──────────────────────────
     experience = extract_experience(cleaned)
+    experience_hits = [
+        item["phrase"] for item in experience
+        if item["min_years"] is not None
+        and item["min_years"] >= MIN_EXPERIENCE_FILTER_YEARS
+    ]
+    if experience_hits and not loose:
+        return CleanResult(
+            passed=False,
+            avoid_hits=experience_hits,
+            experience=experience,
+            cleaned_text="",
+            removed_sections=removed_sections,
+            removed_lines=removed_count,
+        )
 
     return CleanResult(
         passed=True,

@@ -42,13 +42,14 @@ python auto_crawler.py <url> [options]
 
 Example:
 ```
-python auto_crawler.py "https://au.seek.com/jobs?keywords=IT+Support&location=Melbourne" --pages 3 --delay 4
+python auto_crawler.py "https://au.seek.com/IT-Support-jobs/in-Melbourne-CBD-&-Inner-Suburbs-Melbourne-VIC" --pages 3 --delay 4
 ```
 
 Reports are saved automatically to:
 - `reports/strong_match/` — score ≥ 75%
 - `reports/possible/` — score ≥ 50%
 - `reports/no_match/` — everything else (skipped on re-crawl)
+- `reports/failed/` — no skills parsed after browser retries
 
 ---
 
@@ -169,6 +170,7 @@ python auto_crawler.py "https://au.seek.com/jobs?keywords=IT+Support&location=Me
 - `reports/strong_match/` — スコア ≥ 75%
 - `reports/possible/` — スコア ≥ 50%
 - `reports/no_match/` — それ以外（再クロール時はスキップ）
+- `reports/failed/` — ブラウザーで再試行してもスキルを抽出できなかった求人
 
 ---
 

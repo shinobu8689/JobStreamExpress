@@ -29,12 +29,15 @@ An automated job-hunting pipeline that crawls job listings, scores them against 
 
 ### auto_crawler.py
 
-Crawls a Seek search URL and runs every listing through the LLM pipeline.
+Crawls a Seek search URL and runs every listing through the LLM pipeline. If
+no URL is supplied, it reads `config/job_titles.txt` and crawls each title in
+order.
 
 ```
-python auto_crawler.py <url> [options]
+python auto_crawler.py [url] [options]
 
-  url              Seek search URL to crawl (required)
+  url              Seek search URL to crawl (optional)
+                   If omitted, uses each title in config/job_titles.txt
   --pages N        Max pages to crawl (default: 10)
   --delay N        Base delay multiplier between requests (default: 2.0)
   --headless       Run browser headless (no window)
@@ -43,13 +46,14 @@ python auto_crawler.py <url> [options]
 Example:
 ```
 python auto_crawler.py "https://au.seek.com/IT-Support-jobs/in-Melbourne-CBD-&-Inner-Suburbs-Melbourne-VIC" --pages 3 --delay 4
+python auto_crawler.py
 ```
 
 Reports are saved automatically to:
 - `reports/strong_match/` — score ≥ 75%
 - `reports/possible/` — score ≥ 50%
 - `reports/no_match/` — everything else (skipped on re-crawl)
-- `reports/failed/` — no skills parsed after browser retries
+- `reports/failed/` — no skills parsed after analysis retries
 
 ---
 
@@ -82,6 +86,7 @@ python advisor.py reports/strong_match/*.txt --cover
 |------|---------|
 | `config/profile.json` | Your skills, interests, and projects |
 | `config/llm_config.txt` | Ollama model name, URL, token limits |
+| `config/job_titles.txt` | Search titles used when no URL is supplied |
 | `config/skill_aliases.json` | Canonical skill names and aliases for normalisation |
 | `prompts/analyse.txt` | LLM prompt for English job analysis |
 | `prompts/analyse_ja.txt` | LLM prompt for Japanese job analysis |
@@ -150,12 +155,13 @@ python advisor.py reports/strong_match/*.txt --cover
 
 ### auto_crawler.py
 
-SeekのURL検索結果をクロールし、すべての求人をLLMパイプラインで処理します。
+SeekのURL検索結果をクロールし、すべての求人をLLMパイプラインで処理します。URLを省略すると、`config/job_titles.txt` の各職種を順番に検索します。
 
 ```
-python auto_crawler.py <url> [オプション]
+python auto_crawler.py [url] [オプション]
 
-  url              クロールするSeekの検索URL（必須）
+  url              クロールするSeekの検索URL（省略可）
+                   省略時は config/job_titles.txt の職種を使用
   --pages N        最大クロールページ数（デフォルト: 10）
   --delay N        リクエスト間の基本待機時間の倍率（デフォルト: 2.0）
   --headless       ブラウザをヘッドレスモードで実行（ウィンドウ非表示）
@@ -164,13 +170,14 @@ python auto_crawler.py <url> [オプション]
 実行例:
 ```
 python auto_crawler.py "https://au.seek.com/jobs?keywords=IT+Support&location=Melbourne" --pages 3 --delay 4
+python auto_crawler.py
 ```
 
 レポートは自動的に以下のディレクトリに保存されます:
 - `reports/strong_match/` — スコア ≥ 75%
 - `reports/possible/` — スコア ≥ 50%
 - `reports/no_match/` — それ以外（再クロール時はスキップ）
-- `reports/failed/` — ブラウザーで再試行してもスキルを抽出できなかった求人
+- `reports/failed/` — 分析を再試行してもスキルを抽出できなかった求人
 
 ---
 

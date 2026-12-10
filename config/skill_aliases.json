@@ -733,7 +733,8 @@
     "selenium",
     "playwright",
     "mocha",
-    "testng"
+    "testng",
+    "ui testing"
   ],
   "powershell": [],
   "oauth2": [

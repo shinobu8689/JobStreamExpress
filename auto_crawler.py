@@ -22,10 +22,10 @@ import asyncio
 import argparse
 import random
 from pathlib import Path
-from playwright.async_api import async_playwright, Page, BrowserContext
+from playwright.async_api import async_playwright, Page, BrowserContext, ElementHandle
 
 from job_detector import is_job_page, extract_job_content
-from job_cleaner import clean_job
+from job_cleaner import clean_job, find_avoid_keyword_hits, load_config
 from job_analyser import report_exists
 from job_workflow import analyse_with_fallback, save_analysis_report
 from skill_registry import startup_update
@@ -34,6 +34,11 @@ from skill_registry import startup_update
 # ── Config ────────────────────────────────────────────────────────────────────
 
 PROFILE_DIR = str(Path.home() / ".job_scraper_profile")
+JOB_TITLES_FILE = Path(__file__).parent / "config" / "job_titles.txt"
+SEARCH_URL_TEMPLATE = (
+    "https://au.seek.com/{job_title}-jobs/"
+    "in-Melbourne-CBD-&-Inner-Suburbs-Melbourne-VIC"
+)
 
 SEEK_JOB_CARD     = "[data-automation='jobTitle']"
 SEEK_NEXT_PAGE    = "[data-automation='page-next']"
@@ -232,13 +237,28 @@ async def pipeline_worker() -> None:
             _job_queue.task_done()
 
 
-def _print_processing_summary() -> None:
-    reports_saved = sum(_saved_reports.values())
-    print("\n[summary] Processing complete.")
-    print(f"[summary] Jobs processed: {_processed_jobs}")
-    print(f"[summary] Reports saved to reports/: {reports_saved}")
-    for folder, count in sorted(_saved_reports.items()):
-        print(f"[summary]   reports/{folder}/: {count}")
+# ── Search-card title filter ──────────────────────────────────────────────────
+
+async def _candidate_job_links(
+    cards: list[ElementHandle],
+    avoid_keywords: list[str],
+) -> list[tuple[ElementHandle, str, str]]:
+    eligible: list[tuple[ElementHandle, str, str]] = []
+    for card in cards:
+        title = " ".join((await card.inner_text()).split())
+        hits = find_avoid_keyword_hits(title, title, avoid_keywords)
+        if hits:
+            print(f"  [crawler] Filtered title {hits}: {title}")
+            continue
+
+        href = await card.get_attribute("href")
+        if not href:
+            continue
+        if href.startswith("/"):
+            href = "https://au.seek.com" + href
+        href = href.split("#")[0]
+        eligible.append((card, href, title))
+    return eligible
 
 
 # ── Job tab fetcher ───────────────────────────────────────────────────────────
@@ -291,11 +311,12 @@ async def fetch_job_tab(context: BrowserContext, url: str) -> None:
 # ── Main crawl loop ───────────────────────────────────────────────────────────
 
 async def crawl(search_url: str, max_pages: int, base_delay: float,
-                headless: bool) -> None:
+                headless: bool) -> tuple[int, dict[str, int]]:
     global _job_queue, _processed_jobs, _saved_reports
     _job_queue = asyncio.Queue()
     _processed_jobs = 0
     _saved_reports = {}
+    avoid_keywords, _ = load_config()
 
     ua = random.choice(USER_AGENTS)
     vp = random.choice(VIEWPORTS)
@@ -361,29 +382,20 @@ async def crawl(search_url: str, max_pages: int, base_delay: float,
                 break
 
             cards = await page.query_selector_all(SEEK_JOB_CARD)
-            urls: list[str] = []
-            for card in cards:
-                href = await card.get_attribute("href")
-                if href:
-                    if href.startswith("/"):
-                        href = "https://au.seek.com" + href
-                    # Strip tracking fragments — keep only clean job URL
-                    href = href.split("#")[0]
-                    urls.append(href)
+            jobs = await _candidate_job_links(cards, avoid_keywords)
 
-            # Shuffle slightly so crawl order isn't perfectly sequential
-            random.shuffle(urls)
-            print(f"[crawler] {len(urls)} cards found.")
+            # Keep each card paired with its title and URL while randomising order.
+            random.shuffle(jobs)
+            print(f"[crawler] {len(jobs)} eligible cards found from {len(cards)}.")
 
-            for i, url in enumerate(urls):
+            for card_el, url, title in jobs:
                 # Move mouse to a job card before opening — looks more human
                 try:
-                    card_el = cards[i] if i < len(cards) else None
-                    if card_el:
-                        await human_mouse_move(page, card_el)
+                    await human_mouse_move(page, card_el)
                 except Exception:
                     pass
 
+                print(f"[crawler] Opening listing: {title}")
                 await fetch_job_tab(context, url)
 
                 # Randomised delay between jobs, scaled by the base_delay arg
@@ -452,29 +464,78 @@ async def crawl(search_url: str, max_pages: int, base_delay: float,
         await _job_queue.join()
         worker_task.cancel()
         await worker_task
-        _print_processing_summary()
-        print("[crawler] Done.\n")
+        reports_saved = dict(_saved_reports)
+        print(
+            f"[crawler] Search complete: {_processed_jobs} job(s) processed, "
+            f"{sum(reports_saved.values())} report(s) saved."
+        )
         await context.close()
+        return _processed_jobs, reports_saved
 
 
 # ── Entry point ───────────────────────────────────────────────────────────────
+
+def resolve_search_urls(
+    url: str | None,
+    titles_file: Path = JOB_TITLES_FILE,
+) -> list[str]:
+    if url:
+        return [url]
+
+    titles = [
+        line.strip()
+        for line in titles_file.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    if not titles:
+        raise ValueError(f"No job titles found in {titles_file}.")
+
+    return [
+        SEARCH_URL_TEMPLATE.format(
+            job_title="-".join(title.lower().split()),
+        )
+        for title in titles
+    ]
+
 
 def main():
     parser = argparse.ArgumentParser(
         description="Auto-crawl Seek job listings with anti-bot measures."
     )
-    parser.add_argument("url",        help="Seek search URL to crawl")
+    parser.add_argument(
+        "url", nargs="?",
+        help="Seek search URL to crawl (defaults to the configured job title list)",
+    )
     parser.add_argument("--pages",    type=int,   default=10,  help="Max pages (default 10)")
     parser.add_argument("--delay",    type=float, default=2.0, help="Base delay multiplier (default 2.0)")
     parser.add_argument("--headless", action="store_true",     help="Run headless")
     args = parser.parse_args()
 
-    print(f"[crawler] URL:      {args.url}")
     print(f"[crawler] Pages:    {args.pages}")
     print(f"[crawler] Delay:    {args.delay}x")
     print(f"[crawler] Headless: {args.headless}\n")
 
-    asyncio.run(crawl(args.url, args.pages, args.delay, args.headless))
+    try:
+        search_urls = resolve_search_urls(args.url)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
+
+    total_processed = 0
+    total_reports: dict[str, int] = {}
+    for index, search_url in enumerate(search_urls, start=1):
+        print(f"\n[crawler] Search {index}/{len(search_urls)} → {search_url}")
+        processed, reports = asyncio.run(
+            crawl(search_url, args.pages, args.delay, args.headless),
+        )
+        total_processed += processed
+        for folder, count in reports.items():
+            total_reports[folder] = total_reports.get(folder, 0) + count
+
+    print("\n[crawler] All searches complete.")
+    print(f"[summary] Jobs processed: {total_processed}")
+    print(f"[summary] Reports saved to reports/: {sum(total_reports.values())}")
+    for folder, count in sorted(total_reports.items()):
+        print(f"[summary]   reports/{folder}/: {count}")
 
 
 if __name__ == "__main__":

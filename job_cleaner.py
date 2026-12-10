@@ -214,6 +214,31 @@ def load_config() -> tuple[list[str], list[str]]:
     )
 
 
+def find_avoid_keyword_hits(
+    text: str,
+    header_text: str | None = None,
+    avoid_keywords: list[str] | None = None,
+) -> list[str]:
+    """Find configured avoid keywords using the cleaner's matching rules."""
+    if avoid_keywords is None:
+        avoid_keywords, _ = load_config()
+
+    text_lower = text.lower()
+    header_lower = (header_text if header_text is not None else text).lower()
+    hits: list[str] = []
+    for keyword in avoid_keywords:
+        keyword_lower = keyword.lower()
+        if re.search(r"\d", keyword_lower):
+            pattern = rf"(?<!\d){re.escape(keyword_lower)}(?!\d)"
+            match_text = text_lower
+        else:
+            pattern = rf"\b{re.escape(keyword_lower)}\b"
+            match_text = header_lower
+        if re.search(pattern, match_text):
+            hits.append(keyword)
+    return hits
+
+
 # ── Result dataclass ──────────────────────────────────────────────────────────
 
 @dataclass
@@ -341,20 +366,10 @@ def clean_job(text: str,
 
     header_zone = "\n".join(header_zone_lines).lower()
 
-    hits: list[str] = []
-
-    for kw in avoid_kw if not loose else []:
-        kw_lower = kw.lower()
-        # Experience thresholds contain digits — scan full text, word-boundary aware
-        if re.search(r"\d", kw_lower):
-            pattern = rf"(?<!\d){re.escape(kw_lower)}(?!\d)"
-            if re.search(pattern, text.lower()):
-                hits.append(kw)
-        else:
-            # Seniority / role words — header zone only, word-boundary match
-            pattern = rf"\b{re.escape(kw_lower)}\b"
-            if re.search(pattern, header_zone):
-                hits.append(kw)
+    hits = (
+        find_avoid_keyword_hits(text, header_zone, avoid_kw)
+        if not loose else []
+    )
 
     if hits:
         return CleanResult(

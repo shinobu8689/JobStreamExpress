@@ -20,22 +20,20 @@ Usage:
 
 import asyncio
 import argparse
-import os
 import random
-import sys
 from pathlib import Path
 from playwright.async_api import async_playwright, Page, BrowserContext
 
 from job_detector import is_job_page, extract_job_content
 from job_cleaner import clean_job
-from job_analyser import analyse_job, print_report, report_exists
+from job_analyser import report_exists
+from job_workflow import analyse_with_fallback, save_analysis_report
 from skill_registry import startup_update
 
 
 # ── Config ────────────────────────────────────────────────────────────────────
 
 PROFILE_DIR = str(Path.home() / ".job_scraper_profile")
-GLANCE_SECS = 3
 
 SEEK_JOB_CARD     = "[data-automation='jobTitle']"
 SEEK_NEXT_PAGE    = "[data-automation='page-next']"
@@ -96,6 +94,8 @@ STEALTH_JS = """
 # ── Shared queue ──────────────────────────────────────────────────────────────
 
 _job_queue: asyncio.Queue
+_processed_jobs = 0
+_saved_reports: dict[str, int] = {}
 
 
 # ── Human-like interaction helpers ───────────────────────────────────────────
@@ -196,32 +196,33 @@ def dict_to_string(info: dict) -> str:
 
 
 async def pipeline_worker() -> None:
+    global _processed_jobs
     print("[worker] Started — waiting for jobs.")
     while True:
         url, html = await _job_queue.get()
+        _processed_jobs += 1
         try:
-            os.system("cls" if os.name == "nt" else "clear")
-            print(f"\n[worker] Processing → {url}\n")
+            print(f"\n[worker] Processing job #{_processed_jobs} → {url}")
 
+            print("[worker] Extracting job content...")
             raw      = extract_job_content(html)
             job_text = dict_to_string(raw) if isinstance(raw, dict) else raw
 
+            print("[worker] Cleaning description...")
             clean = clean_job(job_text)
             print(f"[cleaner] {clean.summary()}")
 
             if not clean.passed:
-                print("[worker] Discarded by cleaner filter.\n")
+                print("[worker] Skipped by cleaner filter.")
                 continue
 
-            result = analyse_job(clean.cleaned_text)
-            if result is not None:
-                print_report(result, url=url)
-
-            remaining = _job_queue.qsize()
-            if remaining:
-                print(f"[worker] {remaining} job(s) still queued. "
-                      f"Continuing in {GLANCE_SECS}s...\n")
-                await asyncio.sleep(GLANCE_SECS)
+            print("[worker] Analyzing description...")
+            result, failed = analyse_with_fallback(
+                job_text, clean.cleaned_text, lang="en", url=url,
+            )
+            folder, path = save_analysis_report(result, url, failed)
+            _saved_reports[folder] = _saved_reports.get(folder, 0) + 1
+            print(f"[worker] Report saved → {path}")
 
         except Exception as e:
             import traceback
@@ -229,6 +230,15 @@ async def pipeline_worker() -> None:
             traceback.print_exc()
         finally:
             _job_queue.task_done()
+
+
+def _print_processing_summary() -> None:
+    reports_saved = sum(_saved_reports.values())
+    print("\n[summary] Processing complete.")
+    print(f"[summary] Jobs processed: {_processed_jobs}")
+    print(f"[summary] Reports saved to reports/: {reports_saved}")
+    for folder, count in sorted(_saved_reports.items()):
+        print(f"[summary]   reports/{folder}/: {count}")
 
 
 # ── Job tab fetcher ───────────────────────────────────────────────────────────
@@ -282,8 +292,10 @@ async def fetch_job_tab(context: BrowserContext, url: str) -> None:
 
 async def crawl(search_url: str, max_pages: int, base_delay: float,
                 headless: bool) -> None:
-    global _job_queue
+    global _job_queue, _processed_jobs, _saved_reports
     _job_queue = asyncio.Queue()
+    _processed_jobs = 0
+    _saved_reports = {}
 
     ua = random.choice(USER_AGENTS)
     vp = random.choice(VIEWPORTS)
@@ -438,9 +450,10 @@ async def crawl(search_url: str, max_pages: int, base_delay: float,
         print(f"\n[crawler] All pages done. Queue draining "
               f"({_job_queue.qsize()} remaining)...")
         await _job_queue.join()
-        print("[crawler] Done.\n")
-
         worker_task.cancel()
+        await worker_task
+        _print_processing_summary()
+        print("[crawler] Done.\n")
         await context.close()
 
 

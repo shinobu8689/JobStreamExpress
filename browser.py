@@ -3,21 +3,21 @@ browser.py — Playwright browser with persistent profile.
 
 Navigation flow:
   framenavigated → fast check (dedup, already-processed) → push to queue
-  worker()       → pulls from queue, runs full pipeline, prints report
+  worker()       → pulls from queue, runs full pipeline, saves report
 
 The browser stays fully responsive while the worker processes jobs in the
 background. Multiple clicks queue up and are handled one at a time.
 """
 
 import asyncio
-import os
 import re
 from pathlib import Path
 from playwright.async_api import async_playwright, Page, Frame
 
 from job_detector import is_job_page, extract_job_content, detect_page_language
 from job_cleaner import clean_job
-from job_analyser import AnalysisResult, analyse_job, print_report, report_exists
+from job_analyser import AnalysisResult, report_exists
+from job_workflow import analyse_with_fallback, save_analysis_report
 from skill_registry import startup_update
 
 
@@ -25,7 +25,6 @@ from skill_registry import startup_update
 
 PROFILE_DIR  = str(Path.home() / ".job_scraper_profile")
 START_URL    = "about:blank"
-GLANCE_SECS  = 3     # seconds to display "queued" message before clearing
 
 # Set True to save raw/cleaned text to temp/ when processing Japanese pages.
 DEBUG_JA     = True
@@ -35,6 +34,8 @@ DEBUG_JA     = True
 
 _last_processed: dict[int, str] = {}   # id(page) → last url seen
 _job_queue: asyncio.Queue                # url → pipeline worker
+_processed_jobs = 0
+_saved_reports: dict[str, int] = {}
 
 
 # ── Navigation handler (fast path — never blocks) ─────────────────────────────
@@ -65,7 +66,6 @@ async def on_frame_navigated(frame: Frame, page: Page) -> None:
     url  = page.url
     html = await page.content()
 
-    os.system("cls" if os.name == "nt" else "clear")
     print(f"\n[browser] Navigated → {url}")
 
     # Already have a saved report for this URL — skip entirely
@@ -94,15 +94,17 @@ async def pipeline_worker() -> None:
     full pipeline. Restarts itself on unexpected errors so the queue
     never silently stalls.
     """
+    global _processed_jobs
     print("[worker] Started — waiting for jobs.")
     while True:
         url, html = await _job_queue.get()
+        _processed_jobs += 1
 
         try:
-            os.system("cls" if os.name == "nt" else "clear")
-            print(f"\n[worker] Processing → {url}\n")
+            print(f"\n[worker] Processing job #{_processed_jobs} → {url}")
 
             # ── Step 1: extract ───────────────────────────────────────────────
+            print("[worker] Extracting job content...")
             lang     = detect_page_language(html, url)
             lang_tag = "Japanese 🇯🇵" if lang == "ja" else "English"
             print(f"[detector] Language: {lang_tag}")
@@ -114,31 +116,24 @@ async def pipeline_worker() -> None:
                 _save_debug("raw", job_text, url)
 
             # ── Step 2: clean + keyword scan ──────────────────────────────────
+            print("[worker] Cleaning description...")
             clean = clean_job(job_text)
             print(f"[cleaner] {clean.summary()}")
 
             if not clean.passed:
-                print(f"[worker] Discarded by cleaner filter.\n")
+                print("[worker] Skipped by cleaner filter.")
                 continue
 
             if lang == "ja" and DEBUG_JA:
                 _save_debug("cleaned", clean.cleaned_text, url)
 
             # ── Step 3: LLM analysis + report ─────────────────────────────────
-            result, failed = _analyse_with_fallback(
+            print("[worker] Analyzing description...")
+            result, failed = analyse_with_fallback(
                 job_text, clean.cleaned_text, lang=lang, url=url,
                 debug=lang == "ja" and DEBUG_JA,
             )
-            if result is not None:
-                print_report(result, url=url,
-                             folder_override="failed" if failed else None)
-
-            # Pause so you can read the report before the next job clears the screen
-            remaining = _job_queue.qsize()
-            if remaining:
-                print(f"[worker] {remaining} job(s) still queued. "
-                      f"Continuing in {GLANCE_SECS}s...\n")
-                await asyncio.sleep(GLANCE_SECS)
+            _save_job_report(result, url, failed)
 
         except Exception as e:
             import traceback
@@ -154,32 +149,23 @@ async def pipeline_worker() -> None:
 _TEMP_DIR = Path(__file__).parent / "temp"
 
 
-def _has_parsed_skills(result: AnalysisResult | None) -> bool:
-    if result is None:
-        return False
-    return bool(result.raw.get("skills") or result.raw.get("optional_skills"))
-
-
-def _analyse_with_fallback(
-    original_text: str,
-    cleaned_text: str,
-    lang: str,
+def _save_job_report(
+    result: AnalysisResult | None,
     url: str,
-    debug: bool = False,
-) -> tuple[AnalysisResult | None, bool]:
-    result = analyse_job(cleaned_text, lang=lang, url=url, debug=debug)
-    if result is None or _has_parsed_skills(result):
-        return result, False
+    failed: bool,
+) -> None:
+    folder, path = save_analysis_report(result, url, failed)
+    _saved_reports[folder] = _saved_reports.get(folder, 0) + 1
+    print(f"[worker] Report saved → {path}")
 
-    print("[worker] No skills parsed; retrying with a less restrictive clean.")
-    loose = clean_job(original_text, loose=True)
-    result = analyse_job(loose.cleaned_text, lang=lang, url=url, debug=debug)
-    if _has_parsed_skills(result):
-        return result, False
 
-    print("[worker] Still no skills parsed; retrying with the original description.")
-    result = analyse_job(original_text, lang=lang, url=url, debug=debug)
-    return result, result is not None and not _has_parsed_skills(result)
+def _print_processing_summary() -> None:
+    reports_saved = sum(_saved_reports.values())
+    print("\n[summary] Processing complete.")
+    print(f"[summary] Jobs processed: {_processed_jobs}")
+    print(f"[summary] Reports saved to reports/: {reports_saved}")
+    for folder, count in sorted(_saved_reports.items()):
+        print(f"[summary]   reports/{folder}/: {count}")
 
 
 def _save_debug(label: str, text: str, url: str) -> None:
@@ -229,8 +215,10 @@ def dict_to_string(info: dict) -> str:
 # ── Browser loop ──────────────────────────────────────────────────────────────
 
 async def run() -> None:
-    global _job_queue
+    global _job_queue, _processed_jobs, _saved_reports
     _job_queue = asyncio.Queue()
+    _processed_jobs = 0
+    _saved_reports = {}
 
     async with async_playwright() as pw:
         context = await pw.chromium.launch_persistent_context(
@@ -247,7 +235,6 @@ async def run() -> None:
 
         startup_update()
         print(f"[browser] Profile: {PROFILE_DIR}")
-        print(f"[browser] Queue glance delay: {GLANCE_SECS}s")
         print("[browser] Browse normally — job pages are queued automatically.")
         print("[browser] Close the browser window to exit.\n")
 
@@ -277,9 +264,13 @@ async def run() -> None:
 
         await page.wait_for_event("close", timeout=0)
 
-        # Clean shutdown — let the worker finish current job
-        worker_task.cancel()
+        # Stop new navigation events, then finish every job already queued.
         await context.close()
+        print(f"[browser] Browser closed; draining {_job_queue.qsize()} queued job(s)...")
+        await _job_queue.join()
+        worker_task.cancel()
+        await worker_task
+        _print_processing_summary()
 
 
 if __name__ == "__main__":

@@ -538,7 +538,8 @@
     "sms platform",
     "ai platforms",
     "iot platforms",
-    "dcim platforms"
+    "dcim platforms",
+    "siem platforms"
   ],
   "hardware setup": [
     "hardware configuration",
@@ -667,7 +668,8 @@
     "etl",
     "etl patterns",
     "nifi",
-    "ai engineering"
+    "ai engineering",
+    "ict engineering"
   ],
   "database management": [
     "data modeling",
@@ -705,7 +707,8 @@
   ],
   "accessibility": [
     "accessibility standards",
-    "wcag standards knowledge"
+    "wcag standards knowledge",
+    "web accessibility"
   ],
   "testing": [
     "automated testing",

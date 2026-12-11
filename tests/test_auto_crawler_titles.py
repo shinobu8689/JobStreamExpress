@@ -26,8 +26,11 @@ class FakeJobCard:
 
 class SearchUrlTests(unittest.TestCase):
     def test_default_titles_build_urls_with_slugged_titles(self):
+        with patch("auto_crawler.random.shuffle"):
+            urls = auto_crawler.resolve_search_urls(None)
+
         self.assertEqual(
-            auto_crawler.resolve_search_urls(None),
+            urls,
             [
                 "https://au.seek.com/programmer-jobs/in-Melbourne-CBD-&-Inner-Suburbs-Melbourne-VIC",
                 "https://au.seek.com/it-support-jobs/in-Melbourne-CBD-&-Inner-Suburbs-Melbourne-VIC",
@@ -36,6 +39,23 @@ class SearchUrlTests(unittest.TestCase):
                 "https://au.seek.com/backend-engineer-jobs/in-Melbourne-CBD-&-Inner-Suburbs-Melbourne-VIC",
                 "https://au.seek.com/qa-automation-jobs/in-Melbourne-CBD-&-Inner-Suburbs-Melbourne-VIC",
             ],
+        )
+
+    def test_title_list_is_shuffled_before_building_urls(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            titles_file = Path(temp_dir) / "titles.txt"
+            titles_file.write_text("First Role\nSecond Role\n", encoding="utf-8")
+
+            with patch(
+                "auto_crawler.random.shuffle",
+                side_effect=lambda titles: titles.reverse(),
+            ) as shuffle:
+                urls = auto_crawler.resolve_search_urls(None, titles_file)
+
+        shuffle.assert_called_once()
+        self.assertEqual(
+            [url.split("/")[3] for url in urls],
+            ["second-role-jobs", "first-role-jobs"],
         )
 
     def test_explicit_url_bypasses_title_file(self):
@@ -57,11 +77,12 @@ class SearchUrlTests(unittest.TestCase):
         with (
             patch.object(sys, "argv", ["auto_crawler.py"]),
             patch("auto_crawler.crawl", side_effect=fake_crawl),
+            patch("auto_crawler.random.shuffle"),
             patch("builtins.print"),
         ):
             auto_crawler.main()
 
-        urls = auto_crawler.resolve_search_urls(None)
+            urls = auto_crawler.resolve_search_urls(None)
         expected = []
         for url in urls:
             expected.extend((
@@ -78,7 +99,8 @@ class SearchUrlTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            urls = auto_crawler.resolve_search_urls(None, titles_file)
+            with patch("auto_crawler.random.shuffle"):
+                urls = auto_crawler.resolve_search_urls(None, titles_file)
 
         self.assertEqual(
             [url.split("/")[3] for url in urls],

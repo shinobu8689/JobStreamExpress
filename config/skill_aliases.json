@@ -382,7 +382,8 @@
     "medical sector software development exposure",
     "medical sector software development experience",
     "coding standards and software development best practices",
-    "software development life-cycle"
+    "software development life-cycle",
+    "software development lifecycle"
   ],
   "aws": [
     "amazon web services",
@@ -416,7 +417,8 @@
   ],
   "aws s3": [
     "aws s3",
-    "s3"
+    "s3",
+    "aws (s3)"
   ],
   "aws dynamodb": [
     "aws dynamodb",
@@ -647,7 +649,8 @@
     "kotlin",
     "mobile or desktop app development",
     "mobile app development",
-    "web & mobile development"
+    "web & mobile development",
+    "tool development"
   ],
   "go": [],
   "rust": [],

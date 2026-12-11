@@ -490,6 +490,8 @@ def resolve_search_urls(
     if not titles:
         raise ValueError(f"No job titles found in {titles_file}.")
 
+    random.shuffle(titles)
+
     return [
         SEARCH_URL_TEMPLATE.format(
             job_title="-".join(title.lower().split()),

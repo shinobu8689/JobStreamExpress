@@ -111,17 +111,48 @@ class SearchUrlTests(unittest.TestCase):
         senior_card = FakeJobCard("Senior Software Engineer", "/job/senior")
         regular_card = FakeJobCard("Software Engineer", "/job/regular#tracking")
 
-        eligible = asyncio.run(auto_crawler._candidate_job_links(
-            [senior_card, regular_card],
-            ["senior"],
-        ))
+        with patch("auto_crawler.report_exists", return_value=(False, None)) as report_exists:
+            eligible = asyncio.run(auto_crawler._candidate_job_links(
+                [senior_card, regular_card],
+                ["senior"],
+            ))
 
         self.assertFalse(senior_card.href_read)
         self.assertTrue(regular_card.href_read)
+        report_exists.assert_called_once_with("https://au.seek.com/job/regular")
         self.assertEqual(
             [(url, title) for _, url, title in eligible],
             [("https://au.seek.com/job/regular", "Software Engineer")],
         )
+
+    def test_previously_checked_jobs_are_filtered_by_card_link_before_processing(self):
+        checked_card = FakeJobCard("Software Engineer", "/job/123456?ref=search")
+        unchecked_card = FakeJobCard("IT Support", "/job/654321#tracking")
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            report_dir = Path(temp_dir) / "reports" / "possible"
+            report_dir.mkdir(parents=True)
+            (report_dir / "123456.txt").write_text("Previously checked job")
+            with patch("job_analyser.BASE_DIR", Path(temp_dir)):
+                eligible = asyncio.run(auto_crawler._candidate_job_links(
+                    [checked_card, unchecked_card],
+                    [],
+                ))
+
+        self.assertTrue(checked_card.href_read)
+        self.assertEqual(
+            [(url, title) for _, url, title in eligible],
+            [("https://au.seek.com/job/654321", "IT Support")],
+        )
+
+
+class PageTurnWaitTests(unittest.TestCase):
+    def test_networkidle_timeout_does_not_abort_crawl(self):
+        class FakePage:
+            async def wait_for_load_state(self, state, timeout):
+                raise auto_crawler.PlaywrightTimeoutError("network still active")
+
+        asyncio.run(auto_crawler._wait_for_page_turn(FakePage()))
 
 
 if __name__ == "__main__":

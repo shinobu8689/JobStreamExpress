@@ -22,7 +22,13 @@ import asyncio
 import argparse
 import random
 from pathlib import Path
-from playwright.async_api import async_playwright, Page, BrowserContext, ElementHandle
+from playwright.async_api import (
+    async_playwright,
+    Page,
+    BrowserContext,
+    ElementHandle,
+    TimeoutError as PlaywrightTimeoutError,
+)
 
 from job_detector import is_job_page, extract_job_content
 from job_cleaner import clean_job, find_avoid_keyword_hits, load_config
@@ -108,6 +114,13 @@ _saved_reports: dict[str, int] = {}
 async def human_delay(min_s: float = 0.5, max_s: float = 1.5) -> None:
     """Sleep for a random duration to simulate human reaction time."""
     await asyncio.sleep(random.uniform(min_s, max_s))
+
+
+async def _wait_for_page_turn(page: Page) -> None:
+    try:
+        await page.wait_for_load_state("networkidle", timeout=12_000)
+    except PlaywrightTimeoutError:
+        print("[crawler] Network did not become idle after pagination; continuing.")
 
 
 async def human_scroll(page: Page, direction: str = "down",
@@ -257,6 +270,10 @@ async def _candidate_job_links(
         if href.startswith("/"):
             href = "https://au.seek.com" + href
         href = href.split("#")[0]
+        exists, folder = report_exists(href)
+        if exists:
+            print(f"  [crawler] Already processed ({folder}) — skipping: {title}")
+            continue
         eligible.append((card, href, title))
     return eligible
 
@@ -456,7 +473,7 @@ async def crawl(search_url: str, max_pages: int, base_delay: float,
             await human_delay(0.3, 0.8)
             await next_btn.click()
 
-            await page.wait_for_load_state("networkidle", timeout=12_000)
+            await _wait_for_page_turn(page)
             await human_delay(*DELAY_PAGE_TURN)
 
         print(f"\n[crawler] All pages done. Queue draining "

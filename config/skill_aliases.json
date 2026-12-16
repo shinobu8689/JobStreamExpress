@@ -58,7 +58,8 @@
     "js",
     "es6",
     "es2015",
-    "javascript/typescript"
+    "javascript/typescript",
+    "java scripting"
   ],
   "node.js": [
     "vanilla js",
@@ -786,7 +787,8 @@
     "apple support",
     "apple school manager",
     "mac osx",
-    "macs"
+    "macs",
+    "mac os"
   ],
   "基本情報技術者": [],
   "応用情報技術者": [],

@@ -1,5 +1,5 @@
 """
-auto_crawler.py — Automated job page crawler with anti-bot measures.
+auto_crawler.py — Automated job page crawler (Seek + LinkedIn) with anti-bot measures.
 
 Anti-bot measures applied:
   - Persistent browser profile (real cookies, session history)
@@ -12,16 +12,30 @@ Anti-bot measures applied:
   - Tab open/close timing randomisation
   - Random chance of "idle" pauses simulating reading
 
+LinkedIn specifics:
+  - The search page is a single-page app: job cards are NOT links, so each card
+    is scrolled into view, hovered and clicked, and the detail pane (a second
+    lazy-column) is read once it shows the clicked job.
+  - Job ID comes from the card's componentkey ("job-card-component-ref-<id>").
+    Reports are saved as L<id>.txt (Seek: S<id>.txt; old unprefixed = Seek).
+  - Needs a logged-in session in the persistent profile. If a login wall is
+    hit and the browser is visible, the crawler waits for you to log in.
+
 Usage:
     python auto_crawler.py "https://au.seek.com/jobs?keywords=IT+Support&location=Melbourne"
     python auto_crawler.py "https://au.seek.com/jobs?keywords=IT+Support" --pages 5
     python auto_crawler.py "https://au.seek.com/jobs?keywords=IT+Support" --delay 4 --headless
+    python auto_crawler.py "https://www.linkedin.com/jobs/search-results/?keywords=IT%20Support"
+    python auto_crawler.py --site linkedin        # uses config/job_titles.txt
 """
 
 import asyncio
 import argparse
 import random
+import re
+from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import quote, urlsplit
 from playwright.async_api import (
     async_playwright,
     Page,
@@ -32,7 +46,7 @@ from playwright.async_api import (
 
 from job_detector import is_job_page, extract_job_content
 from job_cleaner import clean_job, find_avoid_keyword_hits, load_config
-from job_analyser import report_exists
+from job_analyser import report_exists, linkedin_job_url
 from job_workflow import analyse_with_fallback, save_analysis_report
 from skill_registry import startup_update
 
@@ -46,15 +60,34 @@ SEARCH_URL_TEMPLATE = (
     "in-Melbourne-CBD-&-Inner-Suburbs-Melbourne-VIC"
 )
 
+LINKEDIN_SEARCH_URL_TEMPLATE = (
+    "https://www.linkedin.com/jobs/search-results/"
+    "?keywords={keywords}&location={location}"
+)
+LINKEDIN_LOCATION = "Melbourne, Victoria, Australia"
+
 SEEK_JOB_CARD     = "[data-automation='jobTitle']"
 SEEK_NEXT_PAGE    = "[data-automation='page-next']"
 SEEK_RESULT_COUNT = "[data-automation='totalJobsCount']"
+
+# LinkedIn selectors — LinkedIn's CSS classes are hashed and rotate, so only
+# data-testid / componentkey / role attributes are used.
+LI_LIST_COLUMN = "[data-testid='lazy-column'][componentkey='SearchResultsMainContent']"
+LI_JOB_CARD    = "[role='button'][componentkey^='job-card-component-ref-']"
+LI_CARD_PREFIX = "job-card-component-ref-"
+LI_DESC_BOX    = "[data-testid='expandable-text-box']"
+LI_NEXT_PAGE   = "[data-testid='pagination-controls-next-button-visible']"
+LI_MAX_LIST_SCROLLS = 14      # safety cap when scrolling the list to load every card
 
 # Delay ranges (seconds) — all actual waits are randint/uniform within these
 DELAY_BETWEEN_JOBS   = (2.5, 6.0)    # between opening job tabs
 DELAY_PAGE_TURN      = (3.0, 7.0)    # after clicking next page
 DELAY_BEFORE_SCROLL  = (0.5, 2.0)    # before scrolling on results page
-DELAY_SCROLL_STEP    = (0.1, 0.4)    # between individual scroll steps
+DELAY_SCROLL_STEP    = (0.1, 0.9)    # between individual scroll steps (drawn fresh each step)
+SCROLL_DELTA         = (60, 460)     # wheel distance in px (drawn fresh each step)
+SCROLL_PAUSE_CHANCE  = 0.20          # chance of a longer "reading" pause after a step
+SCROLL_PAUSE_RANGE   = (0.7, 2.2)
+SCROLL_BACK_CHANCE   = 0.12          # chance of a small scroll the opposite way
 DELAY_IDLE_CHANCE    = 0.15          # probability of a longer idle pause
 DELAY_IDLE_RANGE     = (8.0, 20.0)   # how long the idle pause lasts
 
@@ -70,13 +103,12 @@ VIEWPORTS = [
 USER_AGENTS = [
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:125.0) Gecko/20100101 Firefox/125.0",
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36 Edg/122.0.0.0",
 ]
 
 # Injected into every page to remove webdriver fingerprint signals
 STEALTH_JS = """
-() => {
+(() => {
     // Remove navigator.webdriver flag
     Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
 
@@ -98,7 +130,7 @@ STEALTH_JS = """
     delete window.cdc_adoQpoasnfa76pfcZLmcfl_Array;
     delete window.cdc_adoQpoasnfa76pfcZLmcfl_Promise;
     delete window.cdc_adoQpoasnfa76pfcZLmcfl_Symbol;
-}
+})();
 """
 
 
@@ -123,21 +155,55 @@ async def _wait_for_page_turn(page: Page) -> None:
         print("[crawler] Network did not become idle after pagination; continuing.")
 
 
-async def human_scroll(page: Page, direction: str = "down",
-                        steps: int | None = None) -> None:
+async def _hover_anchor(page: Page, anchor) -> None:
     """
-    Scroll the page in small random increments, like a human reading.
+    Park the mouse over `anchor` (an element handle) so wheel events scroll that
+    element's scroll container — e.g. the LinkedIn list pane vs the detail pane.
+    The point is clamped inside the viewport and jittered a little each time.
+    """
+    box = await anchor.bounding_box()
+    if not box:
+        return
+    vp = page.viewport_size or {"width": 1280, "height": 800}
+    x = box["x"] + box["width"] * random.uniform(0.25, 0.75)
+    y = box["y"] + min(box["height"], vp["height"]) * random.uniform(0.25, 0.75)
+    x = min(max(x, 40), vp["width"] - 40)
+    y = min(max(y, 120), vp["height"] - 80)
+    await page.mouse.move(x, y, steps=random.randint(4, 12))
+
+
+async def human_scroll(page: Page, direction: str = "down",
+                        steps: int | None = None, anchor=None) -> None:
+    """
+    Scroll in small random increments, like a human reading.
+    Distance AND timing are drawn fresh for every single step; there is an
+    occasional longer pause and an occasional short scroll the other way.
+
     direction: "down" or "up"
+    anchor:    optional element handle to hover first (scrolls that pane)
     """
     if steps is None:
         steps = random.randint(3, 8)
 
     await human_delay(*DELAY_BEFORE_SCROLL)
 
+    if anchor is not None:
+        try:
+            await _hover_anchor(page, anchor)
+        except Exception:
+            pass
+
+    sign = 1 if direction == "down" else -1
     for _ in range(steps):
-        delta = random.randint(80, 300) * (1 if direction == "down" else -1)
+        delta = random.randint(*SCROLL_DELTA) * sign
         await page.mouse.wheel(0, delta)
         await human_delay(*DELAY_SCROLL_STEP)
+
+        if random.random() < SCROLL_BACK_CHANCE:
+            await page.mouse.wheel(0, -sign * random.randint(40, 160))
+            await human_delay(*DELAY_SCROLL_STEP)
+        if random.random() < SCROLL_PAUSE_CHANCE:
+            await human_delay(*SCROLL_PAUSE_RANGE)
 
 
 async def human_mouse_move(page: Page, element) -> None:
@@ -325,15 +391,19 @@ async def fetch_job_tab(context: BrowserContext, url: str) -> None:
         await tab.close()
 
 
-# ── Main crawl loop ───────────────────────────────────────────────────────────
+# ── Browser session (shared by every site) ────────────────────────────────────
 
-async def crawl(search_url: str, max_pages: int, base_delay: float,
-                headless: bool) -> tuple[int, dict[str, int]]:
+@asynccontextmanager
+async def browser_session(headless: bool):
+    """
+    Launches the persistent-profile browser with the anti-bot setup, starts the
+    supervised pipeline worker, yields (context, page), then drains the queue
+    and shuts everything down on a normal exit.
+    """
     global _job_queue, _processed_jobs, _saved_reports
     _job_queue = asyncio.Queue()
     _processed_jobs = 0
     _saved_reports = {}
-    avoid_keywords, _ = load_config()
 
     ua = random.choice(USER_AGENTS)
     vp = random.choice(VIEWPORTS)
@@ -350,7 +420,6 @@ async def crawl(search_url: str, max_pages: int, base_delay: float,
             no_viewport=True,
         )
 
-        # Start supervised background worker
         async def supervised_worker():
             while True:
                 try:
@@ -373,6 +442,36 @@ async def crawl(search_url: str, max_pages: int, base_delay: float,
         print(f"[crawler] UA: {ua[:60]}...")
         print(f"[crawler] Viewport: {vp['width']}x{vp['height']}")
 
+        try:
+            yield context, page
+            print(f"\n[crawler] All pages done. Queue draining "
+                  f"({_job_queue.qsize()} remaining)...")
+            await _job_queue.join()
+        finally:
+            worker_task.cancel()
+            try:
+                await worker_task
+            except asyncio.CancelledError:
+                pass
+            await context.close()
+
+
+def _session_totals() -> tuple[int, dict[str, int]]:
+    reports_saved = dict(_saved_reports)
+    print(
+        f"[crawler] Search complete: {_processed_jobs} job(s) processed, "
+        f"{sum(reports_saved.values())} report(s) saved."
+    )
+    return _processed_jobs, reports_saved
+
+
+# ── Seek crawl loop ───────────────────────────────────────────────────────────
+
+async def crawl_seek(search_url: str, max_pages: int, base_delay: float,
+                     headless: bool) -> tuple[int, dict[str, int]]:
+    avoid_keywords, _ = load_config()
+
+    async with browser_session(headless) as (context, page):
         await page.goto(search_url, wait_until="domcontentloaded")
         try:
             await page.wait_for_load_state("networkidle", timeout=10_000)
@@ -476,25 +575,322 @@ async def crawl(search_url: str, max_pages: int, base_delay: float,
             await _wait_for_page_turn(page)
             await human_delay(*DELAY_PAGE_TURN)
 
-        print(f"\n[crawler] All pages done. Queue draining "
-              f"({_job_queue.qsize()} remaining)...")
-        await _job_queue.join()
-        worker_task.cancel()
-        await worker_task
-        reports_saved = dict(_saved_reports)
-        print(
-            f"[crawler] Search complete: {_processed_jobs} job(s) processed, "
-            f"{sum(reports_saved.values())} report(s) saved."
+    return _session_totals()
+
+
+# ── LinkedIn helpers ──────────────────────────────────────────────────────────
+
+_LI_BLOCKED_RE = re.compile(r"/(?:login|authwall|checkpoint|uas/)", re.IGNORECASE)
+
+
+def _li_blocked(page: Page) -> bool:
+    """True if LinkedIn has bounced us to a login wall or security checkpoint."""
+    return bool(_LI_BLOCKED_RE.search(page.url))
+
+
+def _clean_li_title(raw: str) -> str:
+    """Tidy a card title: drop 'Selected, ' / 'Dismiss ' prefixes and ' job' / '(Verified job)' suffixes."""
+    title = " ".join((raw or "").split())
+    title = re.sub(r"^(?:Selected,|Dismiss)\s*", "", title)
+    title = re.sub(r"\s*\(Verified job\)\s*$", "", title)
+    title = re.sub(r"\s+job$", "", title)
+    return title.strip()
+
+
+# Cards come in several shapes (verified / unverified / with salary pill), so the
+# title is not always in the same element. The "Dismiss <title> job" button label
+# is present on every card; the first visible text line is the fallback.
+_LI_CARD_TITLE_JS = """
+el => {
+    const b = el.querySelector("button[aria-label^='Dismiss ']");
+    if (b) return b.getAttribute('aria-label');
+    return (el.innerText || '').split('\\n').map(t => t.trim()).find(Boolean) || '';
+}
+"""
+
+
+async def _li_card_info(card: ElementHandle) -> tuple[str, str] | None:
+    """Return (job_id, title) for a LinkedIn list card, or None."""
+    key = await card.get_attribute("componentkey") or ""
+    if not key.startswith(LI_CARD_PREFIX):
+        return None
+    job_id = key[len(LI_CARD_PREFIX):]
+    if not job_id.isdigit():
+        return None
+    raw = await card.evaluate(_LI_CARD_TITLE_JS)
+    return job_id, _clean_li_title(raw)
+
+
+async def _li_wait_for_results(page: Page, headless: bool) -> bool:
+    """
+    Wait for job cards. If a login wall appears and the browser is visible,
+    pause so the person can log in (the session is kept in the profile).
+    """
+    for attempt in (1, 2):
+        try:
+            await page.wait_for_selector(LI_JOB_CARD, timeout=15_000)
+            return True
+        except PlaywrightTimeoutError:
+            pass
+
+        if attempt == 2:
+            break
+        if _li_blocked(page) or "linkedin.com" in page.url:
+            if headless:
+                print("[crawler] LinkedIn shows no results (login wall?) and the "
+                      "browser is headless — run once without --headless to log in.")
+                return False
+            print("\n[crawler] No job cards found. If LinkedIn is asking you to log in, "
+                  "do so in the browser window and open the search results.")
+            await asyncio.to_thread(
+                input, "[crawler] Press Enter here once job cards are visible... "
+            )
+    return False
+
+
+async def _li_collect_cards(page: Page) -> dict[str, str]:
+    """
+    Scroll the list pane until no new cards appear and return {job_id: title}
+    in on-screen order. LinkedIn renders cards lazily, so a single query would
+    miss the later ones.
+    """
+    found: dict[str, str] = {}
+    stable = 0
+    for _ in range(LI_MAX_LIST_SCROLLS):
+        cards = await page.query_selector_all(LI_JOB_CARD)
+        before = len(found)
+        for card in cards:
+            try:
+                info = await _li_card_info(card)
+            except Exception:
+                continue
+            if info:
+                found.setdefault(info[0], info[1])
+
+        stable = stable + 1 if len(found) == before else 0
+        if stable >= 2:
+            break
+
+        anchor = cards[-1] if cards else None
+        await human_scroll(page, "down", steps=random.randint(2, 4), anchor=anchor)
+        await human_delay(0.6, 1.6)   # let lazy cards render
+
+    return found
+
+
+async def _li_scroll_into_view(page: Page, handle: ElementHandle,
+                               max_tries: int = 14) -> bool:
+    """
+    Bring an element into the viewport with randomised wheel scrolling
+    (no instant programmatic jumps). Falls back to a plain scroll if needed.
+    """
+    vp = page.viewport_size or {"width": 1280, "height": 800}
+    for _ in range(max_tries):
+        box = await handle.bounding_box()
+        if not box:
+            return False
+        top, bottom = box["y"], box["y"] + box["height"]
+        if top > 140 and bottom < vp["height"] - 70:
+            return True
+        direction = "down" if top > vp["height"] / 2 else "up"
+        await human_scroll(page, direction, steps=random.randint(1, 3), anchor=handle)
+    try:
+        await handle.scroll_into_view_if_needed(timeout=3_000)
+        return True
+    except Exception:
+        return False
+
+
+_LI_DETAIL_JS = """
+() => {
+    const b = document.querySelector("[data-testid='expandable-text-box']");
+    if (!b) return null;
+    const col = b.closest("[data-testid='lazy-column']");
+    return (col || b.parentElement).outerHTML;
+}
+"""
+
+
+async def fetch_linkedin_job(page: Page, job_id: str, title: str) -> bool:
+    """
+    Click the card for `job_id`, wait for the detail pane to switch to it, read
+    the pane like a person would, then queue its HTML. Returns True if queued.
+    """
+    url = linkedin_job_url(job_id)
+    card = await page.query_selector(
+        f"{LI_JOB_CARD}[componentkey='{LI_CARD_PREFIX}{job_id}']"
+    )
+    if not card:
+        print(f"  [crawler] Card no longer in the list — skipping: {title}")
+        return False
+
+    if not await _li_scroll_into_view(page, card):
+        print(f"  [crawler] Could not bring card into view — skipping: {title}")
+        return False
+
+    await human_mouse_move(page, card)
+    await human_delay(0.2, 0.7)
+    await card.click()
+
+    # The detail pane is "ready" once it links to the job we clicked
+    try:
+        await page.wait_for_selector(
+            f"[data-testid='lazy-column'] a[href*='/jobs/view/{job_id}']",
+            timeout=12_000,
         )
-        await context.close()
-        return _processed_jobs, reports_saved
+        await page.wait_for_selector(LI_DESC_BOX, timeout=8_000)
+    except PlaywrightTimeoutError:
+        print(f"  [crawler] Detail pane did not load for {job_id} — skipping.")
+        return False
+
+    # Simulate reading the description (scrolls the detail pane, not the list)
+    desc = await page.query_selector(LI_DESC_BOX)
+    await human_scroll(page, "down", steps=random.randint(2, 5), anchor=desc)
+    await maybe_idle()
+
+    html = await page.evaluate(_LI_DETAIL_JS)
+    if not html or f"/jobs/view/{job_id}" not in html:
+        await human_delay(1.0, 2.0)            # one retry — pane may be mid-render
+        html = await page.evaluate(_LI_DETAIL_JS)
+    if not html or f"/jobs/view/{job_id}" not in html:
+        print(f"  [crawler] Detail pane did not match job {job_id} — skipping.")
+        return False
+
+    await _job_queue.put((url, html))
+    print(f"  [crawler] Queued ✓  (depth: {_job_queue.qsize()})  {url}")
+    return True
+
+
+async def _li_next_page(page: Page, prev_first_key: str | None) -> bool:
+    """Click LinkedIn's Next button and wait for a different first card."""
+    btn = await page.query_selector(LI_NEXT_PAGE)
+    if not btn:
+        print("[crawler] No visible Next button — crawl complete.")
+        return False
+
+    # Pagination sits under the list; scroll there gradually
+    if not await _li_scroll_into_view(page, btn):
+        print("[crawler] Could not reach the Next button — stopping.")
+        return False
+
+    await human_mouse_move(page, btn)
+    await human_delay(0.3, 0.9)
+    await btn.click()
+
+    try:
+        await page.wait_for_function(
+            """(prev) => {
+                const c = document.querySelector("[role='button'][componentkey^='job-card-component-ref-']");
+                return !!c && c.getAttribute('componentkey') !== prev;
+            }""",
+            arg=prev_first_key,
+            timeout=15_000,
+        )
+    except PlaywrightTimeoutError:
+        print("[crawler] List did not change after clicking Next — stopping.")
+        return False
+
+    await human_delay(*DELAY_PAGE_TURN)
+    return True
+
+
+# ── LinkedIn crawl loop ───────────────────────────────────────────────────────
+
+async def crawl_linkedin(search_url: str, max_pages: int, base_delay: float,
+                         headless: bool) -> tuple[int, dict[str, int]]:
+    avoid_keywords, _ = load_config()
+    seen_this_session: set[str] = set()
+
+    async with browser_session(headless) as (context, page):
+        await page.goto(search_url, wait_until="domcontentloaded")
+        try:
+            await page.wait_for_load_state("networkidle", timeout=10_000)
+        except Exception:
+            pass
+
+        if not await _li_wait_for_results(page, headless):
+            print("[crawler] No LinkedIn job cards found — stopping.")
+            return _session_totals()
+
+        # Initial human-like scroll over the list pane
+        first = await page.query_selector(LI_JOB_CARD)
+        await human_scroll(page, steps=random.randint(2, 4), anchor=first)
+
+        for page_num in range(1, max_pages + 1):
+            if _li_blocked(page):
+                print(f"[crawler] LinkedIn redirected to {page.url} — stopping.")
+                break
+            print(f"\n[crawler] ── Page {page_num} / {max_pages} ──")
+
+            cards = await _li_collect_cards(page)
+            first_card = await page.query_selector(LI_JOB_CARD)
+            first_key = await first_card.get_attribute("componentkey") if first_card else None
+
+            eligible: list[tuple[str, str]] = []
+            for job_id, title in cards.items():
+                if job_id in seen_this_session:
+                    continue
+                hits = find_avoid_keyword_hits(title, title, avoid_keywords)
+                if hits:
+                    print(f"  [crawler] Filtered title {hits}: {title}")
+                    continue
+                exists, folder = report_exists(linkedin_job_url(job_id))
+                if exists:
+                    print(f"  [crawler] Already processed ({folder}) — skipping: {title}")
+                    continue
+                eligible.append((job_id, title))
+
+            random.shuffle(eligible)
+            print(f"[crawler] {len(eligible)} eligible cards found from {len(cards)}.")
+
+            for job_id, title in eligible:
+                seen_this_session.add(job_id)
+                print(f"[crawler] Opening listing: {title}")
+                try:
+                    await fetch_linkedin_job(page, job_id, title)
+                except Exception as e:
+                    print(f"  [crawler] ✗ Failed {job_id}: {e}")
+
+                if _li_blocked(page):
+                    print(f"[crawler] LinkedIn redirected to {page.url} — stopping.")
+                    return_early = True
+                    break
+
+                jitter = random.uniform(
+                    DELAY_BETWEEN_JOBS[0] * (base_delay / 2),
+                    DELAY_BETWEEN_JOBS[1] * (base_delay / 2),
+                )
+                await asyncio.sleep(jitter)
+            else:
+                return_early = False
+
+            if return_early or page_num == max_pages:
+                break
+
+            # Scroll back up a little, as a person would, then go to the next page
+            await human_scroll(page, direction="up", steps=random.randint(1, 3),
+                               anchor=await page.query_selector(LI_JOB_CARD))
+            await human_delay(1.0, 2.5)
+
+            if not await _li_next_page(page, first_key):
+                break
+
+    return _session_totals()
 
 
 # ── Entry point ───────────────────────────────────────────────────────────────
 
+def _site_for_url(url: str) -> str:
+    host = (urlsplit(url).hostname or "").lower()
+    if host == "linkedin.com" or host.endswith(".linkedin.com"):
+        return "linkedin"
+    return "seek"
+
+
 def resolve_search_urls(
     url: str | None,
     titles_file: Path = JOB_TITLES_FILE,
+    site: str = "seek",
 ) -> list[str]:
     if url:
         return [url]
@@ -509,6 +905,15 @@ def resolve_search_urls(
 
     random.shuffle(titles)
 
+    if site == "linkedin":
+        return [
+            LINKEDIN_SEARCH_URL_TEMPLATE.format(
+                keywords=quote(title),
+                location=quote(LINKEDIN_LOCATION),
+            )
+            for title in titles
+        ]
+
     return [
         SEARCH_URL_TEMPLATE.format(
             job_title="-".join(title.lower().split()),
@@ -519,23 +924,32 @@ def resolve_search_urls(
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Auto-crawl Seek job listings with anti-bot measures."
+        description="Auto-crawl Seek or LinkedIn job listings with anti-bot measures."
     )
     parser.add_argument(
         "url", nargs="?",
-        help="Seek search URL to crawl (defaults to the configured job title list)",
+        help="Seek or LinkedIn search URL to crawl "
+             "(defaults to the configured job title list)",
+    )
+    parser.add_argument(
+        "--site", choices=["seek", "linkedin"], default=None,
+        help="Site to search when no URL is given (default seek; "
+             "inferred from the URL when one is given)",
     )
     parser.add_argument("--pages",    type=int,   default=10,  help="Max pages (default 10)")
     parser.add_argument("--delay",    type=float, default=2.0, help="Base delay multiplier (default 2.0)")
     parser.add_argument("--headless", action="store_true",     help="Run headless")
     args = parser.parse_args()
 
+    site = args.site or (_site_for_url(args.url) if args.url else "seek")
+
+    print(f"[crawler] Site:     {site}")
     print(f"[crawler] Pages:    {args.pages}")
     print(f"[crawler] Delay:    {args.delay}x")
     print(f"[crawler] Headless: {args.headless}\n")
 
     try:
-        search_urls = resolve_search_urls(args.url)
+        search_urls = resolve_search_urls(args.url, site=site)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
 
@@ -543,6 +957,7 @@ def main():
     total_reports: dict[str, int] = {}
     for index, search_url in enumerate(search_urls, start=1):
         print(f"\n[crawler] Search {index}/{len(search_urls)} → {search_url}")
+        crawl = crawl_linkedin if _site_for_url(search_url) == "linkedin" else crawl_seek
         processed, reports = asyncio.run(
             crawl(search_url, args.pages, args.delay, args.headless),
         )

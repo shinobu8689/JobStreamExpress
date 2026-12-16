@@ -86,6 +86,45 @@ class AnalysisFallbackTests(unittest.TestCase):
 
 
 class FailedReportTests(unittest.TestCase):
+    def test_report_filenames_are_prefixed_by_platform(self):
+        self.assertEqual(
+            job_analyser._url_to_slug("https://www.seek.com.au/job/91995152"),
+            "S91995152",
+        )
+        self.assertEqual(
+            job_analyser._url_to_slug("https://www.linkedin.com/jobs/view/43012345"),
+            "L43012345",
+        )
+
+    def test_unprefixed_legacy_report_is_only_a_seek_duplicate(self):
+        with TemporaryDirectory() as temp_dir:
+            reports = Path(temp_dir) / "reports" / "possible"
+            reports.mkdir(parents=True)
+            (reports / "91995152.txt").write_text("legacy report", encoding="utf-8")
+
+            with patch.object(job_analyser, "BASE_DIR", Path(temp_dir)):
+                seek_exists, seek_folder = job_analyser.report_exists(
+                    "https://www.seek.com.au/job/91995152",
+                )
+                linkedin_exists, _ = job_analyser.report_exists(
+                    "https://www.linkedin.com/jobs/view/91995152",
+                )
+
+        self.assertTrue(seek_exists)
+        self.assertEqual(seek_folder, "possible")
+        self.assertFalse(linkedin_exists)
+
+    def test_saved_linkedin_report_uses_linkedin_prefix(self):
+        with TemporaryDirectory() as temp_dir:
+            with patch.object(job_analyser, "BASE_DIR", Path(temp_dir)):
+                path = job_analyser.save_report(
+                    "report text",
+                    "possible",
+                    "https://www.linkedin.com/jobs/view/43012345",
+                )
+
+        self.assertEqual(path.name, "L43012345.txt")
+
     def test_report_folder_override_saves_report_under_failed(self):
         result = analysis_result([])
 

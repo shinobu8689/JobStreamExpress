@@ -29,6 +29,7 @@ import requests
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 from skill_registry import record_skills
 
 
@@ -352,9 +353,10 @@ def _score_label(result: AnalysisResult) -> tuple[float, str, str]:
         return score, "Skip         🔴", "no_match"
 
 
-def _url_to_slug(url: str) -> str:
+def _legacy_url_to_slug(url: str) -> str:
     """
-    Extract a stable filename stem from a job URL.
+    Extract the unprefixed filename stem used by reports created before
+    platform prefixes were added.
 
     Priority:
       1. Numeric job ID from the URL path — e.g. seek.com.au/job/91995152 -> "91995152"
@@ -379,6 +381,58 @@ def _url_to_slug(url: str) -> str:
     slug = re.sub(r'[/:*?"<>|&=#\\]', "_", slug)
     slug = re.sub(r"_+", "_", slug).strip("_")
     return slug[:120]
+
+
+def _is_seek_url(url: str) -> bool:
+    host = (urlsplit(url).hostname or "").lower()
+    return (
+        host in {"seek.com", "seek.com.au"}
+        or host.endswith(".seek.com")
+        or host.endswith(".seek.com.au")
+    )
+
+
+def _is_linkedin_url(url: str) -> bool:
+    host = (urlsplit(url).hostname or "").lower()
+    return host == "linkedin.com" or host.endswith(".linkedin.com")
+
+
+# LinkedIn exposes the job ID in two places:
+#   search-results page : ...?currentJobId=4501835504&keywords=...
+#   direct job page     : /jobs/view/4501835504/  or  /jobs/view/some-title-4501835504/
+_LINKEDIN_ID_RES = (
+    re.compile(r"[?&]currentJobId=(\d+)"),
+    re.compile(r"/jobs/view/(?:[^/?#]*-)?(\d{5,})"),
+)
+
+
+def linkedin_job_id(url: str) -> str | None:
+    """Return the numeric LinkedIn job ID found in a URL, or None."""
+    for pattern in _LINKEDIN_ID_RES:
+        m = pattern.search(url)
+        if m:
+            return m.group(1)
+    return None
+
+
+def linkedin_job_url(job_id: str) -> str:
+    """Canonical URL for a LinkedIn job — used so every route maps to one report."""
+    return f"https://www.linkedin.com/jobs/view/{job_id}/"
+
+
+def _url_to_slug(url: str) -> str:
+    """
+    Return a stable, platform-prefixed report filename stem.
+
+      Seek     -> S<id>   (e.g. S91995152)
+      LinkedIn -> L<id>   (e.g. L4501835504)
+      other    -> unprefixed, as before
+    """
+    if _is_linkedin_url(url):
+        return "L" + (linkedin_job_id(url) or _legacy_url_to_slug(url))
+    if _is_seek_url(url):
+        return "S" + _legacy_url_to_slug(url)
+    return _legacy_url_to_slug(url)
 
 
 def _fmt_skill(skill: str, translations: dict[str, str]) -> str:
@@ -484,15 +538,20 @@ def save_report(report_text: str, folder: str, url: str) -> Path:
 def report_exists(url: str) -> tuple[bool, str | None]:
     """
     Check whether a report for this URL already exists in any reports subfolder.
+    Unprefixed legacy report names are treated as Seek reports.
     Returns (True, folder_name) or (False, None).
     """
-    slug      = _url_to_slug(url) + ".txt"
+    slug = _url_to_slug(url) + ".txt"
+    legacy_slug = _legacy_url_to_slug(url) + ".txt" if _is_seek_url(url) else None
     reports   = BASE_DIR / "reports"
     if not reports.exists():
         return False, None
     for folder in reports.iterdir():
-        if folder.is_dir() and (folder / slug).exists():
-            return True, folder.name
+        if folder.is_dir():
+            if (folder / slug).exists():
+                return True, folder.name
+            if legacy_slug and (folder / legacy_slug).exists():
+                return True, folder.name
     return False, None
 
 

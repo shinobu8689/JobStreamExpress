@@ -4,6 +4,7 @@ fluff_keywords.txt
 profile.json
 skill_registry.json
 skill_suggestions.txt
+linkedin.txt
 
 # Ignore folders
 __pycache__

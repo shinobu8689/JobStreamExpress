@@ -55,6 +55,10 @@ Reports are saved automatically to:
 - `reports/no_match/` — everything else (skipped on re-crawl)
 - `reports/failed/` — no skills parsed after analysis retries
 
+Report filenames for Seek jobs start with `S` and LinkedIn jobs start with `L`.
+Existing unprefixed report filenames are treated as Seek reports for duplicate
+detection.
+
 ---
 
 ### advisor.py

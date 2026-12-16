@@ -174,6 +174,10 @@ def extract_job_content(html: str) -> "dict | str":
     if soup.find(attrs={"data-automation": "jobAdDetails"}):
         return _extract_seek(soup)
 
+    # LinkedIn — the job-detail pane holds the description in an expandable text box
+    if soup.find(attrs={"data-testid": "expandable-text-box"}):
+        return _extract_linkedin(soup)
+
     # Mynavi (tenshoku.mynavi.jp and related)
     if soup.select_one(".occName") or soup.select_one(".majorJobOfferTable"):
         return _extract_mynavi(soup)
@@ -257,6 +261,95 @@ def _extract_seek(soup) -> dict:
         "requirements":     [],
         "responsibilities": [],
         "benefits":         [],
+    }
+
+
+# ── LinkedIn structured extractor ─────────────────────────────────────────────
+
+_LI_WORKPLACE_RE = re.compile(r"^(on-?site|hybrid|remote)$", re.IGNORECASE)
+_LI_JOBTYPE_RE   = re.compile(
+    r"^(full-time|part-time|contract|casual|temporary|internship|volunteer|other)$",
+    re.IGNORECASE,
+)
+_LI_SALARY_RE    = re.compile(
+    r"(?:A?US?\$|A?\$)\s?\d|\d\s*[Kk]?\s*(?:AUD|USD)\s*/\s*(?:yr|hr|mo)",
+    re.IGNORECASE,
+)
+_LI_AGO_RE       = re.compile(
+    r"\d+\s*(?:second|minute|hour|day|week|month|year)s?\s+ago|reposted",
+    re.IGNORECASE,
+)
+
+
+def _extract_linkedin(soup) -> dict:
+    """
+    Extracts a LinkedIn job from the detail pane (the lazy-column that holds
+    the expandable description box). LinkedIn's CSS classes are hashed and
+    change often, so this relies only on data-testid, hrefs and text shape.
+    """
+    box = soup.find(attrs={"data-testid": "expandable-text-box"})
+
+    # Innermost lazy-column around the description = the detail pane
+    col = box.parent
+    for parent in box.parents:
+        if parent.get("data-testid") == "lazy-column":
+            col = parent
+            break
+
+    title_a = col.find("a", href=re.compile(r"/jobs/view/"))
+    title   = _txt(title_a)
+
+    company = ""
+    for a in col.find_all("a", href=re.compile(r"/company/")):
+        if _txt(a):
+            company = _txt(a)
+            break
+
+    # Header zone = everything before the "About the job" heading
+    header_tags = []
+    for tag in col.find_all(True):
+        if tag.name == "h2" and "about the job" in _txt(tag).lower():
+            break
+        header_tags.append(tag)
+
+    location = posted = salary = ""
+    workplace = job_type = ""
+    for tag in header_tags:
+        if tag.name not in ("p", "a", "span", "button"):
+            continue
+        text = _txt(tag)
+        if not text or len(text) > 120:
+            continue
+        if not location and tag.name == "p" and "·" in text and _LI_AGO_RE.search(text):
+            parts    = [p.strip() for p in text.split("·")]
+            location = parts[0]
+            posted   = parts[1] if len(parts) > 1 else ""
+        elif not workplace and _LI_WORKPLACE_RE.match(text):
+            workplace = text
+        elif not job_type and _LI_JOBTYPE_RE.match(text):
+            job_type = text
+        elif (not salary and _LI_SALARY_RE.search(text)
+              and "premium" not in text.lower() and "trial" not in text.lower()):
+            salary = text
+
+    # Description — the "… more" toggle is only UI; the full text is already in the DOM
+    for btn in box.select("[data-testid='expandable-text-button']"):
+        btn.decompose()
+    description = re.sub(r"\n{3,}", "\n\n", "\n".join(_render_element(box))).strip()
+
+    return {
+        "title":          title,
+        "company":        company,
+        "location":       location,
+        "classification": "",
+        "job_type":       " · ".join(x for x in (workplace, job_type) if x),
+        "salary":         salary,
+        "posted":         posted,
+        "description":    description,
+        "questions":      "",
+        "requirements":   [],
+        "responsibilities": [],
+        "benefits":       [],
     }
 
 

@@ -46,7 +46,7 @@ from playwright.async_api import (
 
 from job_detector import is_job_page, extract_job_content
 from job_cleaner import clean_job, find_avoid_keyword_hits, load_config
-from job_analyser import report_exists, linkedin_job_url
+from job_analyser import canonical_job_url, report_exists, linkedin_job_url
 from job_workflow import analyse_with_fallback, save_analysis_report
 from skill_registry import startup_update
 
@@ -335,7 +335,7 @@ async def _candidate_job_links(
             continue
         if href.startswith("/"):
             href = "https://au.seek.com" + href
-        href = href.split("#")[0]
+        href = canonical_job_url(href)
         exists, folder = report_exists(href)
         if exists:
             print(f"  [crawler] Already processed ({folder}) — skipping: {title}")
@@ -351,6 +351,7 @@ async def fetch_job_tab(context: BrowserContext, url: str) -> None:
     Open a job in a new tab with human-like behaviour.
     Grabs the rendered HTML and pushes it to the queue, then closes.
     """
+    url = canonical_job_url(url)
     exists, folder = report_exists(url)
     if exists:
         print(f"  [crawler] Already processed ({folder}) — skipping.")

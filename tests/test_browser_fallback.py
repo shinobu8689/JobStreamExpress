@@ -117,11 +117,12 @@ class FailedReportTests(unittest.TestCase):
             profile={},
         )
         url = "https://au.seek.com/job/96326477?token=abc"
+        bare_url = "https://au.seek.com/job/96326477"
 
         report, _, _ = job_analyser.build_report(result, url)
         lines = report.splitlines()
 
-        self.assertEqual(lines[0], url)
+        self.assertEqual(lines[0], bare_url)
         self.assertNotIn("URL:", lines[0])
         self.assertRegex(lines[-1], r"^\d{2}/\d{2}/\d{4}\|AU\|F\|")
         self.assertEqual(
@@ -134,7 +135,7 @@ class FailedReportTests(unittest.TestCase):
                 "PhoneCycle Pty Ltd",
                 "$79,500–$85,000/year",
                 "ICT Support Technician",
-                url,
+                bare_url,
             )),
         )
 

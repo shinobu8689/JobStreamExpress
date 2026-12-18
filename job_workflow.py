@@ -3,7 +3,8 @@
 from pathlib import Path
 
 from job_analyser import (
-    AnalysisResult, _job_summary_line, analyse_job, build_report, save_report,
+    AnalysisResult, _job_summary_line, analyse_job, build_report,
+    canonical_job_url, save_report,
 )
 from job_cleaner import clean_job
 
@@ -43,6 +44,7 @@ def save_analysis_report(
     url: str,
     failed: bool,
 ) -> tuple[str, Path]:
+    url = canonical_job_url(url)
     if result is None:
         report_text = (
             f"{url}\n"

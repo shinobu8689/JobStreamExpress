@@ -29,7 +29,7 @@ import requests
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 from skill_registry import record_skills
 
 
@@ -399,6 +399,14 @@ def _is_linkedin_url(url: str) -> bool:
     return host == "linkedin.com" or host.endswith(".linkedin.com")
 
 
+def canonical_job_url(url: str) -> str:
+    """Remove tracking query parameters and fragments from a job URL."""
+    if not url:
+        return ""
+    parts = urlsplit(url)
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, "", "")).strip()
+
+
 # LinkedIn exposes the job ID in two places:
 #   search-results page : ...?currentJobId=4501835504&keywords=...
 #   direct job page     : /jobs/view/4501835504/  or  /jobs/view/some-title-4501835504/
@@ -444,6 +452,7 @@ def _fmt_skill(skill: str, translations: dict[str, str]) -> str:
 
 def _job_summary_line(data: dict, url: str, lang: str = "en") -> str:
     """Format the compact, pipe-delimited job record appended to each report."""
+    url = canonical_job_url(url)
     location = str(data.get("location") or "").strip()
     job_type = str(data.get("job_type") or "").strip()
     salary = str(data.get("salary") or "").strip()
@@ -534,6 +543,7 @@ def build_report(result: AnalysisResult, url: str = "") -> tuple[str, str, str]:
     Build the full report as a string.
     Returns (report_text, label, folder).
     """
+    url = canonical_job_url(url)
     d     = result.raw
     sep   = "━" * 60
     lines = []
@@ -618,6 +628,7 @@ def build_report(result: AnalysisResult, url: str = "") -> tuple[str, str, str]:
 
 def save_report(report_text: str, folder: str, url: str) -> Path:
     """Save report to reports/<folder>/<url-slug>.txt — returns the path."""
+    url = canonical_job_url(url)
     out_dir = BASE_DIR / "reports" / folder
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / (_url_to_slug(url) + ".txt")
@@ -631,6 +642,7 @@ def report_exists(url: str) -> tuple[bool, str | None]:
     Unprefixed legacy report names are treated as Seek reports.
     Returns (True, folder_name) or (False, None).
     """
+    url = canonical_job_url(url)
     slug = _url_to_slug(url) + ".txt"
     legacy_slug = _legacy_url_to_slug(url) + ".txt" if _is_seek_url(url) else None
     reports   = BASE_DIR / "reports"

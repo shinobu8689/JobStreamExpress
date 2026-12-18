@@ -86,6 +86,84 @@ class AnalysisFallbackTests(unittest.TestCase):
 
 
 class FailedReportTests(unittest.TestCase):
+    def test_failed_report_also_uses_bare_url_and_summary_line(self):
+        url = "https://au.seek.com/job/12345"
+
+        with TemporaryDirectory() as temp_dir:
+            with patch.object(job_analyser, "BASE_DIR", Path(temp_dir)):
+                folder, path = save_analysis_report(None, url, failed=True)
+                report = path.read_text(encoding="utf-8")
+
+        self.assertEqual(folder, "failed")
+        self.assertEqual(report.splitlines()[0], url)
+        self.assertNotIn("URL:", report)
+        self.assertEqual(report.splitlines()[-1].split("|")[1:],
+                         ["AU", "-", "-", "-", "-", "-", url])
+
+    def test_report_uses_bare_url_and_appends_pipe_delimited_job_record(self):
+        result = AnalysisResult(
+            raw={
+                "title": "ICT Support Technician",
+                "company": "PhoneCycle Pty Ltd",
+                "location": "Ringwood, Melbourne VIC",
+                "job_type": "Full-time",
+                "salary": "$79,500 – $85,000 per year",
+                "skills": [],
+            },
+            matched_skills=[],
+            missing_skills=[],
+            matched_optional=[],
+            interest_hits=[],
+            profile={},
+        )
+        url = "https://au.seek.com/job/96326477?token=abc"
+
+        report, _, _ = job_analyser.build_report(result, url)
+        lines = report.splitlines()
+
+        self.assertEqual(lines[0], url)
+        self.assertNotIn("URL:", lines[0])
+        self.assertRegex(lines[-1], r"^\d{2}/\d{2}/\d{4}\|AU\|F\|")
+        self.assertEqual(
+            lines[-1],
+            "|".join((
+                lines[-1].split("|")[0],
+                "AU",
+                "F",
+                "Ringwood, Melbourne VIC",
+                "PhoneCycle Pty Ltd",
+                "$79,500–$85,000/year",
+                "ICT Support Technician",
+                url,
+            )),
+        )
+
+    def test_japanese_report_formats_remote_part_time_and_monthly_pay(self):
+        result = AnalysisResult(
+            raw={
+                "title": "カスタマーサポート",
+                "company": "株式会社サンプル",
+                "location": "東京",
+                "job_type": "パート・リモート",
+                "salary": "月給 250,000円",
+                "skills": [],
+            },
+            matched_skills=[],
+            missing_skills=[],
+            matched_optional=[],
+            interest_hits=[],
+            profile={},
+            lang="ja",
+        )
+
+        report, _, _ = job_analyser.build_report(result, "https://example.jp/jobs/123")
+
+        self.assertEqual(
+            report.splitlines()[-1].split("|")[1:],
+            ["JP", "P", "Remote", "株式会社サンプル", "¥250,000/month",
+             "カスタマーサポート", "https://example.jp/jobs/123"],
+        )
+
     def test_report_filenames_are_prefixed_by_platform(self):
         self.assertEqual(
             job_analyser._url_to_slug("https://www.seek.com.au/job/91995152"),

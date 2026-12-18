@@ -384,7 +384,8 @@
     "medical sector software development experience",
     "coding standards and software development best practices",
     "software development life-cycle",
-    "software development lifecycle"
+    "software development lifecycle",
+    "software development lifecycles"
   ],
   "aws": [
     "amazon web services",
@@ -809,6 +810,7 @@
   "dynamics 365": [
     "d365 f&o",
     "x++",
-    "microsoft certifications (d365 f&o developer associate)"
+    "microsoft certifications (d365 f&o developer associate)",
+    "dynamics 365 crm"
   ]
 }

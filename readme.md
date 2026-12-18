@@ -58,6 +58,8 @@ Reports are saved automatically to:
 Report filenames for Seek jobs start with `S` and LinkedIn jobs start with `L`.
 Existing unprefixed report filenames are treated as Seek reports for duplicate
 detection.
+Each report starts with the bare job URL and ends with a pipe-delimited
+`date|region|work type|location|company|pay rate|job title|URL` summary.
 
 ---
 
@@ -182,6 +184,9 @@ python auto_crawler.py
 - `reports/possible/` — スコア ≥ 50%
 - `reports/no_match/` — それ以外（再クロール時はスキップ）
 - `reports/failed/` — 分析を再試行してもスキルを抽出できなかった求人
+
+各レポートの1行目はURLのみで、末尾に
+`日付|地域|勤務形態|勤務地|会社名|給与|職種|URL` 形式の情報を追加します。
 
 ---
 

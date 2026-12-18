@@ -213,6 +213,7 @@ class AnalysisResult:
     profile:          dict
     # Maps english_skill → original_japanese (populated only for Japanese pages)
     skill_translations: dict[str, str] = field(default_factory=dict)
+    lang: str = "en"
 
 
 # ── Core analysis pipeline ────────────────────────────────────────────────────
@@ -333,6 +334,7 @@ def analyse_job(cleaned_text: str, lang: str = "en", url: str = "",
         interest_hits=interest_hits,
         profile=profile,
         skill_translations=skill_translations,
+        lang=lang,
     )
 
 
@@ -440,6 +442,93 @@ def _fmt_skill(skill: str, translations: dict[str, str]) -> str:
     return translations.get(skill.lower()) or skill
 
 
+def _job_summary_line(data: dict, url: str, lang: str = "en") -> str:
+    """Format the compact, pipe-delimited job record appended to each report."""
+    location = str(data.get("location") or "").strip()
+    job_type = str(data.get("job_type") or "").strip()
+    salary = str(data.get("salary") or "").strip()
+    title = str(data.get("title") or "").strip() or "-"
+    company = str(data.get("company") or "").strip() or "-"
+
+    host = (urlsplit(url).hostname or "").lower()
+    jp_text = any(_is_japanese(value) for value in (location, job_type, title, company))
+    au_host = host.endswith(".au") or host.startswith("au.seek.")
+    if au_host:
+        region = "AU"
+    elif lang == "ja" or host.endswith(".jp") or jp_text:
+        region = "JP"
+    else:
+        region = "AU"
+
+    type_text = job_type.lower()
+    if any(term in type_text for term in (
+        "full-time", "full time", "permanent", "正社員", "フルタイム",
+    )):
+        work_type = "F"
+    elif any(term in type_text for term in ("part-time", "part time", "パート", "アルバイト")):
+        work_type = "P"
+    elif "casual" in type_text:
+        work_type = "C"
+    else:
+        work_type = "-"
+
+    if (
+        "remote" in type_text or "remote" in location.lower()
+        or any(term in job_type + location for term in ("リモート", "在宅", "テレワーク"))
+    ):
+        location = "Remote"
+    location = location or "-"
+
+    salary = re.sub(r"\s+", " ", salary)
+    period_patterns = (
+        (r"per\s+hour|hourly|/hr\b|/hour\b|時給", "/hour"),
+        (r"per\s+week|weekly|/wk\b|/week\b|週給", "/week"),
+        (r"per\s+fortnight|fortnightly|/fortnight\b|隔週", "/fortnight"),
+        (r"per\s+month|monthly|/mo\b|/month\b|月給", "/month"),
+        (r"per\s+annum|per\s+year|annually|annual|p\.?a\.?|/yr\b|/year\b|年収|年俸", "/year"),
+    )
+    pay_period = next(
+        (suffix for pattern, suffix in period_patterns if re.search(pattern, salary, re.I)),
+        None,
+    )
+    if salary and pay_period:
+        salary = re.sub(r"^(?:時給|週給|月給|年収|年俸)\s*", "", salary)
+        salary = re.sub(
+            r"\s*(?:per\s+hour|hourly|/hr\b|/hour\b|per\s+week|weekly|/wk\b|/week\b|"
+            r"per\s+fortnight|fortnightly|/fortnight\b|per\s+month|monthly|/mo\b|/month\b|"
+            r"per\s+annum|per\s+year|annually|annual|p\.?a\.?|/yr\b|/year\b|時給|週給|"
+            r"隔週|月給|年収|年俸)\s*$",
+            "",
+            salary,
+            flags=re.I,
+        ).strip()
+        if salary.endswith("円"):
+            salary = salary[:-1].strip()
+            if not salary.startswith(("¥", "￥")):
+                salary = "¥" + salary
+        else:
+            salary = re.sub(r"^AUD\s*A?\$?\s*", "A$", salary, flags=re.I)
+            salary = re.sub(r"^USD\s*A?\$?\s*", "US$", salary, flags=re.I)
+            salary = re.sub(r"^JPY\s*[¥￥]?\s*", "¥", salary, flags=re.I)
+        if not re.search(r"[$¥￥€£]", salary):
+            salary = ("¥" if region == "JP" else "$") + salary
+        salary = re.sub(r"\s*[-–—]\s*", "–", salary) + pay_period
+    else:
+        salary = "-"
+
+    page_url = url or "-"
+    return "|".join((
+        datetime.now().strftime("%d/%m/%Y"),
+        region,
+        work_type,
+        location,
+        company,
+        salary,
+        title,
+        page_url,
+    ))
+
+
 def build_report(result: AnalysisResult, url: str = "") -> tuple[str, str, str]:
     """
     Build the full report as a string.
@@ -451,7 +540,7 @@ def build_report(result: AnalysisResult, url: str = "") -> tuple[str, str, str]:
 
     # Header
     if url:
-        lines.append(f"URL: {url}")
+        lines.append(url)
     lines.append(f"Checked: {datetime.now().strftime('%Y-%m-%d %H:%M')}")
     lines.append(sep)
     lines.append(f"  {d.get('title', 'Unknown Role')}  —  {d.get('company', '')}")
@@ -522,7 +611,8 @@ def build_report(result: AnalysisResult, url: str = "") -> tuple[str, str, str]:
     if focus := d.get("company_focus"):
         lines.append(f"\n  ● Company: {focus}")
 
-    lines.append(f"\n{sep}\n")
+    lines.append(f"\n{sep}")
+    lines.append(_job_summary_line(d, url, result.lang))
     return "\n".join(lines), label, folder
 
 

@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from job_analyser import (
-    AnalysisResult, analyse_job, build_report, save_report,
+    AnalysisResult, _job_summary_line, analyse_job, build_report, save_report,
 )
 from job_cleaner import clean_job
 
@@ -45,8 +45,10 @@ def save_analysis_report(
 ) -> tuple[str, Path]:
     if result is None:
         report_text = (
-            f"URL: {url}\n"
+            f"{url}\n"
             "Status: Analysis did not produce a parseable result after retries.\n"
+            f"\n{'━' * 60}\n"
+            f"{_job_summary_line({}, url)}"
         )
         folder = "failed"
     else:

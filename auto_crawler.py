@@ -57,7 +57,7 @@ PROFILE_DIR = str(Path.home() / ".job_scraper_profile")
 JOB_TITLES_FILE = Path(__file__).parent / "config" / "job_titles.txt"
 SEARCH_URL_TEMPLATE = (
     "https://au.seek.com/{job_title}-jobs/"
-    "in-Melbourne-CBD-&-Inner-Suburbs-Melbourne-VIC"
+    "in-Melbourne-CBD-&-Inner-Suburbs-Melbourne-VIC?tags=new"
 )
 
 LINKEDIN_SEARCH_URL_TEMPLATE = (

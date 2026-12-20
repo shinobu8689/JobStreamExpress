@@ -385,7 +385,8 @@
     "coding standards and software development best practices",
     "software development life-cycle",
     "software development lifecycle",
-    "software development lifecycles"
+    "software development lifecycles",
+    "software development life cycle (sdlc)"
   ],
   "aws": [
     "amazon web services",
@@ -514,7 +515,8 @@
     "nv1",
     "nv1 security clearance",
     "security clearance",
-    "baseline security clearance / nv-2 security clearance"
+    "baseline security clearance / nv-2 security clearance",
+    "nv2 clearance"
   ],
   "programming": [
     "programming languages",
@@ -543,7 +545,8 @@
     "ai platforms",
     "iot platforms",
     "dcim platforms",
-    "siem platforms"
+    "siem platforms",
+    "ats platforms"
   ],
   "hardware setup": [
     "hardware configuration",
@@ -652,12 +655,15 @@
     "mobile or desktop app development",
     "mobile app development",
     "web & mobile development",
-    "tool development"
+    "tool development",
+    "hmi development"
   ],
   "go": [],
   "rust": [],
   "perl": [],
-  "delphi": [],
+  "delphi": [
+    "delphix"
+  ],
   "powerbuilder": [],
   "nosql": [
     "nosql databases",
@@ -811,6 +817,7 @@
     "d365 f&o",
     "x++",
     "microsoft certifications (d365 f&o developer associate)",
-    "dynamics 365 crm"
+    "dynamics 365 crm",
+    "dynamics 365 f&o"
   ]
 }

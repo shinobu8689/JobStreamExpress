@@ -263,13 +263,17 @@ class FailedReportTests(unittest.TestCase):
         browser._processed_jobs = 3
         browser._saved_reports = {"failed": 1, "possible": 1}
 
-        with patch("builtins.print") as print_mock:
-            browser._print_processing_summary()
+        with (
+            patch("browser.time.perf_counter", return_value=5.25),
+            patch("builtins.print") as print_mock,
+        ):
+            browser._print_processing_summary(1.0)
 
         printed = "\n".join(str(call.args[0]) for call in print_mock.call_args_list)
         self.assertIn("Jobs processed: 3", printed)
         self.assertIn("Reports saved to reports/: 2", printed)
         self.assertIn("reports/failed/: 1", printed)
+        self.assertIn("Total processing time: 4.25 seconds", printed)
 
 
 class AutoCrawlerPipelineTests(unittest.TestCase):

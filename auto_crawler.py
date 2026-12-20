@@ -33,6 +33,7 @@ import asyncio
 import argparse
 import random
 import re
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import quote, urlsplit
@@ -924,6 +925,7 @@ def resolve_search_urls(
 
 
 def main():
+    started_at = time.perf_counter()
     parser = argparse.ArgumentParser(
         description="Auto-crawl Seek or LinkedIn job listings with anti-bot measures."
     )
@@ -971,6 +973,7 @@ def main():
     print(f"[summary] Reports saved to reports/: {sum(total_reports.values())}")
     for folder, count in sorted(total_reports.items()):
         print(f"[summary]   reports/{folder}/: {count}")
+    print(f"[summary] Total processing time: {time.perf_counter() - started_at:.2f} seconds")
 
 
 if __name__ == "__main__":

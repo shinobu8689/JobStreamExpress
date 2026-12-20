@@ -91,6 +91,18 @@ class SearchUrlTests(unittest.TestCase):
             ))
         self.assertEqual(events, expected)
 
+    def test_summary_includes_total_processing_time(self):
+        with (
+            patch.object(sys, "argv", ["auto_crawler.py", "https://example.test/jobs"]),
+            patch("auto_crawler.crawl_seek", return_value=(0, {})),
+            patch("auto_crawler.time.perf_counter", side_effect=[10.0, 12.5]),
+            patch("builtins.print") as print_mock,
+        ):
+            auto_crawler.main()
+
+        printed = "\n".join(str(call.args[0]) for call in print_mock.call_args_list)
+        self.assertIn("[summary] Total processing time: 2.50 seconds", printed)
+
     def test_title_file_skips_empty_and_comment_lines(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             titles_file = Path(temp_dir) / "titles.txt"

@@ -11,6 +11,7 @@ background. Multiple clicks queue up and are handled one at a time.
 
 import asyncio
 import re
+import time
 from pathlib import Path
 from playwright.async_api import async_playwright, Page, Frame
 
@@ -159,13 +160,14 @@ def _save_job_report(
     print(f"[worker] Report saved → {path}")
 
 
-def _print_processing_summary() -> None:
+def _print_processing_summary(started_at: float) -> None:
     reports_saved = sum(_saved_reports.values())
     print("\n[summary] Processing complete.")
     print(f"[summary] Jobs processed: {_processed_jobs}")
     print(f"[summary] Reports saved to reports/: {reports_saved}")
     for folder, count in sorted(_saved_reports.items()):
         print(f"[summary]   reports/{folder}/: {count}")
+    print(f"[summary] Total processing time: {time.perf_counter() - started_at:.2f} seconds")
 
 
 def _save_debug(label: str, text: str, url: str) -> None:
@@ -215,6 +217,7 @@ def dict_to_string(info: dict) -> str:
 # ── Browser loop ──────────────────────────────────────────────────────────────
 
 async def run() -> None:
+    started_at = time.perf_counter()
     global _job_queue, _processed_jobs, _saved_reports
     _job_queue = asyncio.Queue()
     _processed_jobs = 0
@@ -270,7 +273,7 @@ async def run() -> None:
         await _job_queue.join()
         worker_task.cancel()
         await worker_task
-        _print_processing_summary()
+        _print_processing_summary(started_at)
 
 
 if __name__ == "__main__":

@@ -335,7 +335,8 @@
     "css3",
     "scss",
     "sass",
-    "stylesheets"
+    "stylesheets",
+    "cvss"
   ],
   "intune": [
     "microsoft intune",
@@ -546,7 +547,8 @@
     "iot platforms",
     "dcim platforms",
     "siem platforms",
-    "ats platforms"
+    "ats platforms",
+    "ict platforms"
   ],
   "hardware setup": [
     "hardware configuration",
@@ -680,7 +682,8 @@
     "etl patterns",
     "nifi",
     "ai engineering",
-    "ict engineering"
+    "ict engineering",
+    "digital engineering"
   ],
   "database management": [
     "data modeling",

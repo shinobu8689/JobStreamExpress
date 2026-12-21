@@ -1,4 +1,5 @@
 import asyncio
+import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -97,10 +98,12 @@ class FailedReportTests(unittest.TestCase):
         self.assertEqual(folder, "failed")
         self.assertEqual(report.splitlines()[0], url)
         self.assertNotIn("URL:", report)
-        self.assertEqual(report.splitlines()[-1].split("|")[1:],
-                         ["AU", "-", "-", "-", "-", "-", url])
+        record = json.loads(report.splitlines()[-1])
+        self.assertEqual(record["region"], "AU")
+        self.assertEqual(record["url"], url)
+        self.assertIsNone(record["match"])
 
-    def test_report_uses_bare_url_and_appends_pipe_delimited_job_record(self):
+    def test_report_uses_bare_url_and_appends_json_job_record(self):
         result = AnalysisResult(
             raw={
                 "title": "ICT Support Technician",
@@ -124,20 +127,15 @@ class FailedReportTests(unittest.TestCase):
 
         self.assertEqual(lines[0], bare_url)
         self.assertNotIn("URL:", lines[0])
-        self.assertRegex(lines[-1], r"^\d{2}/\d{2}/\d{4}\|AU\|F\|")
-        self.assertEqual(
-            lines[-1],
-            "|".join((
-                lines[-1].split("|")[0],
-                "AU",
-                "F",
-                "Ringwood, Melbourne VIC",
-                "PhoneCycle Pty Ltd",
-                "$79,500–$85,000/year",
-                "ICT Support Technician",
-                bare_url,
-            )),
-        )
+        record = json.loads(lines[-1])
+        self.assertEqual(record["region"], "AU")
+        self.assertEqual(record["work_type"], "F")
+        self.assertEqual(record["location"], "Ringwood, Melbourne VIC")
+        self.assertEqual(record["company"], "PhoneCycle Pty Ltd")
+        self.assertEqual(record["pay_rate"], "$79,500–$85,000/year")
+        self.assertEqual(record["title"], "ICT Support Technician")
+        self.assertEqual(record["url"], bare_url)
+        self.assertIsInstance(record["match"], int)
 
     def test_japanese_report_formats_remote_part_time_and_monthly_pay(self):
         result = AnalysisResult(
@@ -158,11 +156,21 @@ class FailedReportTests(unittest.TestCase):
         )
 
         report, _, _ = job_analyser.build_report(result, "https://example.jp/jobs/123")
+        record = json.loads(report.splitlines()[-1])
 
         self.assertEqual(
-            report.splitlines()[-1].split("|")[1:],
-            ["JP", "P", "Remote", "株式会社サンプル", "¥250,000/month",
-             "カスタマーサポート", "https://example.jp/jobs/123"],
+            record,
+            {
+                "visited": record["visited"],
+                "region": "JP",
+                "work_type": "P",
+                "location": "Remote",
+                "company": "株式会社サンプル",
+                "pay_rate": "¥250,000/month",
+                "title": "カスタマーサポート",
+                "url": "https://example.jp/jobs/123",
+                "match": 0,
+            },
         )
 
     def test_report_filenames_are_prefixed_by_platform(self):

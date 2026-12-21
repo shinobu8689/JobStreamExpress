@@ -19,12 +19,12 @@ from job_detector import is_job_page, extract_job_content, detect_page_language
 from job_cleaner import clean_job
 from job_analyser import AnalysisResult, report_exists
 from job_workflow import analyse_with_fallback, save_analysis_report
+from browser_profile import active_profile_dir
 from skill_registry import startup_update
 
 
 # ── Config ────────────────────────────────────────────────────────────────────
 
-PROFILE_DIR  = str(Path.home() / ".job_scraper_profile")
 START_URL    = "about:blank"
 
 # Set True to save raw/cleaned text to temp/ when processing Japanese pages.
@@ -224,8 +224,9 @@ async def run() -> None:
     _saved_reports = {}
 
     async with async_playwright() as pw:
+        profile_dir = active_profile_dir()
         context = await pw.chromium.launch_persistent_context(
-            user_data_dir=PROFILE_DIR,
+            user_data_dir=str(profile_dir),
             headless=False,
             args=["--start-maximized"],
             no_viewport=True,
@@ -237,7 +238,7 @@ async def run() -> None:
             await page.goto(START_URL)
 
         startup_update()
-        print(f"[browser] Profile: {PROFILE_DIR}")
+        print(f"[browser] Profile: {profile_dir}")
         print("[browser] Browse normally — job pages are queued automatically.")
         print("[browser] Close the browser window to exit.\n")
 

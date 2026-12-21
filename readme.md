@@ -49,6 +49,12 @@ python auto_crawler.py "https://au.seek.com/IT-Support-jobs/in-Melbourne-CBD-&-I
 python auto_crawler.py
 ```
 
+The crawler uses the persistent browser profile at `~/.job_scraper_profile`.
+If Chromium cannot open it, the crawler creates
+`~/.job_scraper_profile_recovered` with saved cookies and browser storage,
+leaves the original profile untouched, and uses the recovered profile on
+subsequent runs.
+
 Reports are saved automatically to:
 - `reports/strong_match/` — score ≥ 75%
 - `reports/possible/` — score ≥ 50%
@@ -178,6 +184,11 @@ python auto_crawler.py [url] [オプション]
 python auto_crawler.py "https://au.seek.com/jobs?keywords=IT+Support&location=Melbourne" --pages 3 --delay 4
 python auto_crawler.py
 ```
+
+クローラーは `~/.job_scraper_profile` の永続ブラウザープロファイルを使用します。
+Chromiumで開けない場合は、保存済みCookieとブラウザーのストレージを含む
+`~/.job_scraper_profile_recovered` を作成します。元のプロファイルは変更せず、
+次回以降は復旧したプロファイルを使用します。
 
 レポートは自動的に以下のディレクトリに保存されます:
 - `reports/strong_match/` — スコア ≥ 75%

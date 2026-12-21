@@ -450,8 +450,13 @@ def _fmt_skill(skill: str, translations: dict[str, str]) -> str:
     return translations.get(skill.lower()) or skill
 
 
-def _job_summary_line(data: dict, url: str, lang: str = "en") -> str:
-    """Format the compact, pipe-delimited job record appended to each report."""
+def _job_summary_line(
+    data: dict,
+    url: str,
+    lang: str = "en",
+    match: int | None = None,
+) -> str:
+    """Format the JSON job record appended to each report."""
     url = canonical_job_url(url)
     location = str(data.get("location") or "").strip()
     job_type = str(data.get("job_type") or "").strip()
@@ -525,17 +530,18 @@ def _job_summary_line(data: dict, url: str, lang: str = "en") -> str:
     else:
         salary = "-"
 
-    page_url = url or "-"
-    return "|".join((
-        datetime.now().strftime("%d/%m/%Y"),
-        region,
-        work_type,
-        location,
-        company,
-        salary,
-        title,
-        page_url,
-    ))
+    record = {
+        "visited": datetime.now().strftime("%d/%m/%Y"),
+        "region": region,
+        "work_type": work_type,
+        "location": location,
+        "company": company,
+        "pay_rate": salary,
+        "title": title,
+        "url": url or "-",
+        "match": match,
+    }
+    return json.dumps(record, ensure_ascii=False)
 
 
 def build_report(result: AnalysisResult, url: str = "") -> tuple[str, str, str]:
@@ -622,7 +628,7 @@ def build_report(result: AnalysisResult, url: str = "") -> tuple[str, str, str]:
         lines.append(f"\n  ● Company: {focus}")
 
     lines.append(f"\n{sep}")
-    lines.append(_job_summary_line(d, url, result.lang))
+    lines.append(_job_summary_line(d, url, result.lang, pct))
     return "\n".join(lines), label, folder
 
 

@@ -38,9 +38,11 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 from playwright.async_api import (
+    Error as PlaywrightError,
     async_playwright,
     Page,
     BrowserContext,
+    Playwright,
     ElementHandle,
     TimeoutError as PlaywrightTimeoutError,
 )
@@ -49,12 +51,17 @@ from job_detector import is_job_page, extract_job_content
 from job_cleaner import clean_job, find_avoid_keyword_hits, load_config
 from job_analyser import canonical_job_url, report_exists, linkedin_job_url
 from job_workflow import analyse_with_fallback, save_analysis_report
+from browser_profile import (
+    ORIGINAL_PROFILE_DIR,
+    active_profile_dir,
+    profile_is_locked,
+    recover_profile,
+)
 from skill_registry import startup_update
 
 
 # ── Config ────────────────────────────────────────────────────────────────────
 
-PROFILE_DIR = str(Path.home() / ".job_scraper_profile")
 JOB_TITLES_FILE = Path(__file__).parent / "config" / "job_titles.txt"
 SEARCH_URL_TEMPLATE = (
     "https://au.seek.com/{job_title}-jobs/"
@@ -395,6 +402,59 @@ async def fetch_job_tab(context: BrowserContext, url: str) -> None:
 
 # ── Browser session (shared by every site) ────────────────────────────────────
 
+async def _launch_browser_context(
+    pw: Playwright,
+    headless: bool,
+    user_agent: str,
+) -> BrowserContext:
+    profile_dir = active_profile_dir()
+    launch_options = {
+        "headless": headless,
+        "args": [
+            "--start-maximized",
+            "--disable-blink-features=AutomationControlled",
+            f"--user-agent={user_agent}",
+        ],
+        "no_viewport": True,
+    }
+
+    try:
+        return await pw.chromium.launch_persistent_context(
+            user_data_dir=str(profile_dir),
+            **launch_options,
+        )
+    except PlaywrightError as error:
+        if profile_dir != ORIGINAL_PROFILE_DIR:
+            raise RuntimeError(
+                f"Could not open the recovered browser profile at {profile_dir}: {error}"
+            ) from error
+        if profile_is_locked(profile_dir):
+            raise RuntimeError(
+                f"The saved browser profile is already in use: {profile_dir}. "
+                "Close other Chromium windows using this profile and retry."
+            ) from error
+
+        print(
+            "[crawler] The saved browser profile could not be opened: "
+            f"{str(error).splitlines()[0]}\n"
+            "[crawler] Copying saved login data to a clean persistent profile; "
+            "the original profile will be left untouched."
+        )
+        try:
+            profile_dir = recover_profile()
+        except OSError as recovery_error:
+            raise RuntimeError(
+                f"Could not recover saved login data from {ORIGINAL_PROFILE_DIR}: "
+                f"{recovery_error}"
+            ) from recovery_error
+
+        print(f"[crawler] Recovered browser profile: {profile_dir}")
+        return await pw.chromium.launch_persistent_context(
+            user_data_dir=str(profile_dir),
+            **launch_options,
+        )
+
+
 @asynccontextmanager
 async def browser_session(headless: bool):
     """
@@ -411,16 +471,7 @@ async def browser_session(headless: bool):
     vp = random.choice(VIEWPORTS)
 
     async with async_playwright() as pw:
-        context = await pw.chromium.launch_persistent_context(
-            user_data_dir=PROFILE_DIR,
-            headless=headless,
-            args=[
-                "--start-maximized",
-                "--disable-blink-features=AutomationControlled",  # key stealth flag
-                f"--user-agent={ua}",
-            ],
-            no_viewport=True,
-        )
+        context = await _launch_browser_context(pw, headless, ua)
 
         async def supervised_worker():
             while True:

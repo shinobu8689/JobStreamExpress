@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Job reports</title>
+<style>
+  :root {
+    --paper: #eceef2;
+    --panel: #ffffff;
+    --ink: #1d2230;
+    --muted: #666d80;
+    --line: #d5d9e2;
+    --accent: #3a4fb8;
+    --term-bg: #1b2233;
+    --term-ink: #d6dcec;
+    --green: #2f8f4e;
+    --yellow: #d9a31a;
+    --red: #c4403c;
+    --grey: #9097a8;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--paper);
+    color: var(--ink);
+    font: 14px/1.45 "Segoe UI", "Hiragino Sans", "Yu Gothic UI", Meiryo, system-ui, sans-serif;
+    display: flex;
+    flex-direction: column;
+  }
+  button, select, input { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* ── Top band: terminal + stats ───────────────────────────── */
+  .top {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 440px;
+    gap: 12px;
+    padding: 12px 12px 0;
+  }
+  .term, .stats {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .term { display: flex; flex-direction: column; background: var(--term-bg); border-color: var(--term-bg); }
+  .term-bar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+    padding: 8px 10px;
+    background: #252e45;
+    color: var(--term-ink);
+  }
+  .term-bar select, .term-bar input[type=text], .term-bar input[type=number] {
+    background: #1b2233; border: 1px solid #3a4562; border-radius: 4px; padding: 3px 6px;
+  }
+  .term-bar input[type=text] { flex: 1 1 200px; min-width: 120px; }
+  .term-bar input[type=number] { width: 64px; }
+  .term-bar label { display: inline-flex; align-items: center; gap: 4px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--grey); display: inline-block; }
+  .dot.on { background: #4cc16f; }
+  .btn {
+    border: 1px solid #4a5678; background: #2f3a58; color: var(--term-ink);
+    border-radius: 4px; padding: 3px 12px; cursor: pointer;
+  }
+  .btn:hover { background: #3a4768; }
+  .btn:disabled { opacity: .4; cursor: default; }
+  .btn.go { background: var(--accent); border-color: var(--accent); color: #fff; }
+  pre#log {
+    margin: 0; padding: 10px 12px; height: 190px; overflow: auto;
+    color: var(--term-ink);
+    font: 12.5px/1.45 ui-monospace, Consolas, "Cascadia Mono", monospace;
+    white-space: pre-wrap; word-break: break-all;
+  }
+  pre#log .empty { color: #7d88a6; }
+
+  .stats { padding: 10px 14px; display: flex; flex-direction: column; justify-content: center; }
+  .stat { display: flex; align-items: baseline; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  .stat:last-child { border-bottom: 0; }
+  .stat .ico { width: 3.4em; white-space: nowrap; }
+  .stat .name { flex: 1; color: var(--muted); white-space: nowrap; }
+  .stat .num { font-size: 17px; font-weight: 600; min-width: 2.2em; text-align: right; }
+  .stat .of  { color: var(--muted); min-width: 3.6em; }
+  .stat .pc  { min-width: 4.6em; text-align: right; }
+  .stat.head .num { font-size: 20px; }
+
+  /* ── List ─────────────────────────────────────────────────── */
+  .tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 12px 12px 8px; }
+  .tools input[type=search], .tools select {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px;
+  }
+  .tools input[type=search] { width: 260px; }
+  .folder-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+  .folder-filter > span { color: var(--muted); }
+  .folder-filter label { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+  .folder-filter input { margin: 0; accent-color: var(--accent); }
+  .tools .count { margin-left: auto; color: var(--muted); }
+
+  .main { flex: 1; min-height: 0; display: flex; padding: 0 12px 12px; gap: 12px; }
+  .list { flex: 1; min-width: 0; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+  table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+  thead th {
+    position: sticky; top: 0; background: #f6f7fa; z-index: 1;
+    text-align: left; font-weight: 600; font-size: 12.5px;
+    padding: 8px 6px; border-bottom: 1px solid var(--line);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  thead th.sortable { cursor: pointer; user-select: none; }
+  tbody td { padding: 6px; border-bottom: 1px solid #eef0f4; font-size: 13px; vertical-align: middle; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  tbody tr.sel td { background: #eaeefc; }
+  .clip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  a.globe { text-decoration: none; font-size: 16px; }
+  .pct {
+    display: inline-block; min-width: 4.6em; text-align: center;
+    padding: 2px 6px; border-radius: 4px; color: #fff; cursor: pointer; font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .pct.g { background: var(--green); }
+  .pct.y { background: var(--yellow); color: #2a2100; }
+  .pct.r { background: var(--red); }
+  .pct.n { background: var(--grey); }
+  td select { width: 100%; background: transparent; border: 1px solid var(--line); border-radius: 4px; padding: 2px 2px; cursor: pointer; font-size: 12.5px; text-overflow: ellipsis; }
+  .empty-row td { text-align: center; color: var(--muted); padding: 40px 10px; white-space: normal; }
+
+  /* ── Report pane ──────────────────────────────────────────── */
+  .pane {
+    flex: 0 0 clamp(360px, 34%, 520px);
+    display: none; flex-direction: column;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 6px; overflow: hidden;
+  }
+  .pane.open { display: flex; }
+  .pane-bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: #f6f7fa; }
+  .pane-bar .t { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pane-bar button { border: 0; background: none; cursor: pointer; font-size: 18px; color: var(--muted); }
+  .pane pre {
+    margin: 0; padding: 12px 14px; overflow: auto; flex: 1;
+    font: 12.5px/1.5 ui-monospace, Consolas, "Cascadia Mono", "Yu Gothic UI", Meiryo, monospace;
+    white-space: pre-wrap; word-break: break-word;
+  }
+
+  @media (max-width: 900px) {
+    .top { grid-template-columns: 1fr; }
+    .main { flex-direction: column; }
+    .pane { flex: 0 0 50%; }
+  }
+</style>
+</head>
+<body>
+
+<section class="top">
+  <div class="term">
+    <div class="term-bar">
+      <span class="dot" id="dot"></span>
+      <select id="site">
+        <option value="">Default (job titles)</option>
+        <option value="seek">Seek</option>
+        <option value="linkedin">LinkedIn</option>
+      </select>
+      <input type="text" id="url" placeholder="Search URL (optional)">
+      <label>Pages <input type="number" id="pages" min="1" placeholder="10"></label>
+      <label>Delay <input type="number" id="delay" min="0.1" step="0.1" placeholder="2.0"></label>
+      <label><input type="checkbox" id="headless"> Headless</label>
+      <button class="btn go" id="start">Start</button>
+      <button class="btn" id="stop" disabled>Stop</button>
+      <button class="btn" id="enter" disabled title="Send Enter to the crawler (e.g. after logging in to LinkedIn)">Send Enter</button>
+    </div>
+    <pre id="log"><span class="empty">Crawler is not running. Press Start to run it with its defaults, or browse the reports below.</span></pre>
+  </div>
+
+  <div class="stats" id="stats"></div>
+</section>
+
+<div class="tools">
+  <input type="search" id="q" placeholder="Search company, title, location">
+  <div id="fFolder" class="folder-filter" role="group" aria-label="Filter by folder">
+    <span>Folders (none = all):</span>
+    <label><input type="checkbox" value="strong_match"> Strong match</label>
+    <label><input type="checkbox" value="possible"> Possible</label>
+    <label><input type="checkbox" value="no_match"> No match</label>
+    <label><input type="checkbox" value="failed"> Failed</label>
+  </div>
+  <select id="fStatus"></select>
+  <span class="count" id="count"></span>
+</div>
+
+<div class="main">
+  <div class="list">
+    <table>
+      <colgroup>
+        <col style="width:36px"><col style="width:94px"><col style="width:60px"><col style="width:84px">
+        <col style="width:15%"><col style="width:15%"><col style="width:11%"><col>
+        <col style="width:98px"><col style="width:176px">
+      </colgroup>
+      <thead>
+        <tr>
+          <th>🌐</th>
+          <th class="sortable" data-sort="visited">Visited Date</th>
+          <th>Region</th>
+          <th>Work Type</th>
+          <th>Location</th>
+          <th>Company's Name</th>
+          <th>Pay Rate</th>
+          <th>Job Title</th>
+          <th class="sortable" data-sort="match">Skill Match</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+
+  <aside class="pane" id="pane">
+    <div class="pane-bar"><span class="t" id="paneTitle"></span><button id="paneClose" aria-label="Close report">✕</button></div>
+    <pre id="paneBody"></pre>
+  </aside>
+</div>
+
+<script>
+const STATUSES = [
+  ["not_applied",        "✋",    "Not Applied"],
+  ["applied",            "⏳",    "Applied"],
+  ["ghosted",            "🕒",    "Ghosted"],
+  ["rejected",           "❌📄",  "Rejected"],
+  ["interview",          "👨‍💼",   "Interview"],
+  ["rejected_interview", "❌👨‍💼", "Rejected after interview"],
+];
+const STATUS_LABEL = Object.fromEntries(STATUSES.map(s => [s[0], `${s[1]} ${s[2]}`]));
+
+let rows = [];
+let lastSnapshot = "";
+let selectedId = null;
+let sort = { key: "mtime", dir: -1 };
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+// ── Colour code (same thresholds as the report's score label) ──
+function pctClass(m) {
+  if (m == null) return "n";
+  return m >= 75 ? "g" : m >= 50 ? "y" : "r";
+}
+function pctLabel(m) {
+  if (m == null) return "-";
+  return `${m >= 75 ? "🟢" : m >= 50 ? "🟡" : "🔴"} ${m}%`;
+}
+
+// ── Data ──
+async function loadRows(force = false) {
+  const res = await fetch("/api/reports");
+  const data = await res.json();
+  const snap = JSON.stringify(data);
+  if (!force && snap === lastSnapshot) return;
+  lastSnapshot = snap;
+  rows = data;
+  render();
+}
+
+function dateKey(s) {
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s || "");
+  return m ? `${m[3]}${m[2]}${m[1]}` : "";
+}
+
+function visibleRows() {
+  const q = $("q").value.trim().toLowerCase();
+  const folders = [...$("fFolder").querySelectorAll("input:checked")].map(input => input.value);
+  const fs = $("fStatus").value;
+  let out = rows.filter(r =>
+    (!folders.length || folders.includes(r.folder)) &&
+    (!fs || r.status === fs) &&
+    (!q || [r.company, r.title, r.location].some(v => v.toLowerCase().includes(q)))
+  );
+  const val = r => sort.key === "visited" ? dateKey(r.visited)
+                 : sort.key === "match"   ? (r.match ?? -1)
+                 : r.mtime;
+  out.sort((a, b) => (val(a) < val(b) ? -1 : val(a) > val(b) ? 1 : 0) * sort.dir);
+  return out;
+}
+
+function render() {
+  const list = visibleRows();
+  $("count").textContent = `${list.length} of ${rows.length} shown`;
+
+  if (!list.length) {
+    $("rows").innerHTML = `<tr class="empty-row"><td colspan="10">${
+      rows.length ? "No reports match these filters." : "No reports yet. Run a search to fill this list."}</td></tr>`;
+  } else {
+    $("rows").innerHTML = list.map(r => {
+      const link = /^https?:\/\//.test(r.url)
+        ? `<a class="globe" href="${esc(r.url)}" target="_blank" rel="noopener" title="${esc(r.url)}">🌐</a>` : "-";
+      const opts = STATUSES.map(s => {
+        const label = s[0] === "applied" && r.applied_on
+          ? `${s[1]} ${s[2]} (${r.applied_on})`
+          : `${s[1]} ${s[2]}`;
+        return `<option value="${s[0]}"${s[0] === r.status ? " selected" : ""}>${label}</option>`;
+      }).join("");
+      const pay = /\d/.test(r.pay_rate) ? r.pay_rate : "-";
+      const cell = v => `<td><div class="clip" title="${esc(v)}">${esc(v)}</div></td>`;
+      return `<tr data-id="${esc(r.id)}" class="${r.id === selectedId ? "sel" : ""}">
+        <td>${link}</td>
+        <td>${esc(r.visited)}</td>
+        <td>${esc(r.region)}</td>
+        <td>${esc(r.work_type)}</td>
+        ${cell(r.location)}
+        ${cell(r.company)}
+        ${cell(pay)}
+        ${cell(r.title)}
+        <td data-open><span class="pct ${pctClass(r.match)}">${pctLabel(r.match)}</span></td>
+        <td><select aria-label="Status">${opts}</select></td>
+      </tr>`;
+    }).join("");
+  }
+  renderStats();
+}
+
+function renderStats() {
+  const total = rows.length;
+  const n = s => rows.filter(r => r.status === s).length;
+  const pc = v => (total ? (v / total * 100) : 0).toFixed(2) + "%";
+  const items = [
+    ["⏳",    "Applied",                  n("applied")],
+    ["🕒",    "Ghosted",                  n("ghosted")],
+    ["❌📄",  "Rejected",                 n("rejected")],
+    ["👨‍💼",   "Interview",                n("interview")],
+    ["❌👨‍💼", "Rejected after interview", n("rejected_interview")],
+  ];
+  $("stats").innerHTML =
+    `<div class="stat head"><span class="ico">🔍</span><span class="name">Scanned</span><span class="num">${total}</span></div>` +
+    items.map(([i, name, v]) =>
+      `<div class="stat" title="${name}"><span class="ico">${i}</span><span class="name">${name}</span>` +
+      `<span class="num">${v}</span><span class="of">/${total}</span><span class="pc">${pc(v)}</span></div>`
+    ).join("");
+}
+
+// ── Row interaction ──
+$("rows").addEventListener("click", e => {
+  const tr = e.target.closest("tr[data-id]");
+  if (!tr || !e.target.closest("[data-open]")) return;
+  openReport(tr.dataset.id);
+});
+
+$("rows").addEventListener("change", async e => {
+  if (e.target.tagName !== "SELECT") return;
+  const id = e.target.closest("tr").dataset.id;
+  const status = e.target.value;
+  const res = await fetch("/api/status", {
+    method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id, status }),
+  });
+  if (!res.ok) { loadRows(true); return; }
+  const updated = await res.json();
+  const row = rows.find(r => r.id === id);
+  row.status = updated.status;
+  row.applied_on = updated.applied_on || null;
+  lastSnapshot = JSON.stringify(rows);
+  render();
+});
+
+async function openReport(id) {
+  const r = rows.find(x => x.id === id);
+  if (!r) return;
+  selectedId = id;
+  document.querySelectorAll("#rows tr").forEach(tr => tr.classList.toggle("sel", tr.dataset.id === id));
+  $("pane").classList.add("open");
+  $("paneTitle").textContent = `${r.company} — ${r.title}`;
+  $("paneBody").textContent = "Loading…";
+  const res = await fetch(`/api/reports/${r.folder}/${encodeURIComponent(r.file)}`);
+  $("paneBody").textContent = res.ok ? await res.text() : "Could not load this report.";
+}
+$("paneClose").onclick = () => {
+  $("pane").classList.remove("open");
+  selectedId = null;
+  document.querySelectorAll("#rows tr.sel").forEach(tr => tr.classList.remove("sel"));
+};
+
+// ── Filters / sorting ──
+$("fStatus").innerHTML = `<option value="">All statuses</option>` +
+  STATUSES.map(s => `<option value="${s[0]}">${s[1]} ${s[2]}</option>`).join("");
+["q", "fFolder", "fStatus"].forEach(id => $(id).addEventListener("input", render));
+document.querySelectorAll("th.sortable").forEach(th => th.addEventListener("click", () => {
+  const key = th.dataset.sort;
+  sort = { key, dir: sort.key === key ? -sort.dir : -1 };
+  render();
+}));
+
+// ── Crawler terminal ──
+const log = $("log");
+let logHasContent = false;
+
+function setRunning(on) {
+  $("dot").classList.toggle("on", on);
+  $("start").disabled = on;
+  $("stop").disabled = !on;
+  $("enter").disabled = !on;
+  ["site", "url", "pages", "delay", "headless"].forEach(id => $(id).disabled = on);
+}
+
+function appendLine(text) {
+  if (!logHasContent) { log.textContent = ""; logHasContent = true; }
+  const stick = log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
+  log.appendChild(document.createTextNode(text + "\n"));
+  while (log.childNodes.length > 3000) log.removeChild(log.firstChild);
+  if (stick) log.scrollTop = log.scrollHeight;
+}
+
+let reloadTimer = null;
+function scheduleReload() {
+  clearTimeout(reloadTimer);
+  reloadTimer = setTimeout(() => loadRows(), 600);
+}
+
+const es = new EventSource("/api/crawler/stream");
+es.onmessage = e => {
+  const ev = JSON.parse(e.data);
+  if (ev.type === "state") {
+    setRunning(ev.running);
+    if (!ev.running) scheduleReload();
+  } else if (ev.type === "line") {
+    appendLine(ev.text);
+    if (ev.text.includes("Report saved")) scheduleReload();
+  }
+};
+
+$("start").onclick = async () => {
+  logHasContent = false;
+  log.textContent = "";
+  const res = await fetch("/api/crawler/start", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      site: $("site").value,
+      url: $("url").value,
+      pages: parseInt($("pages").value, 10) || null,
+      delay: parseFloat($("delay").value) || null,
+      headless: $("headless").checked,
+    }),
+  });
+  if (!res.ok) appendLine(`[ui] Could not start: ${(await res.json()).detail || res.status}`);
+};
+$("stop").onclick  = () => fetch("/api/crawler/stop", { method: "POST" });
+$("enter").onclick = () => fetch("/api/crawler/input", {
+  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "" }),
+});
+
+loadRows(true);
+setInterval(() => loadRows(), 60_000);
+</script>
+</body>
+</html>

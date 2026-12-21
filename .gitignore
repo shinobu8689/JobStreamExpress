@@ -1,13 +1,57 @@
-# Ignore config files
-avoid_keywords.txt
-fluff_keywords.txt
-profile.json
-skill_registry.json
-skill_suggestions.txt
-linkedin.txt
+# Personal and machine-specific settings
+/config/profile.json
+/config/llm_config.txt
+/config/job_titles.txt
+/config/avoid_keywords.txt
+/config/fluff_keywords.txt
+/config/skill_registry.json
+/config/skill_suggestions.txt
+/avoid_keywords.txt
+/fluff_keywords.txt
+/linkedin.txt
+/skill_registry.json
+/skill_suggestions.txt
 
-# Ignore folders
-__pycache__
-reports
-output
-temp
+# Generated reports, prompts, and local output
+/reports/
+/reports_backup/
+/output/
+/temp/
+
+# Local browser profiles (should normally live outside the repository)
+/.job_scraper_profile*/
+
+# Secrets and local environment files
+.env
+.env.*
+!.env.example
+*.local
+*.local.*
+
+# Python environments and generated files
+.venv/
+venv/
+env/
+ENV/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+test-results/
+playwright-report/
+
+# Local editor and operating-system files
+.vscode/
+.idea/
+*.code-workspace
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Local logs and process state
+*.log
+*.pid
